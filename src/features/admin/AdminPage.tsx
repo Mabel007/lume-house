@@ -4,6 +4,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useAuth } from '../auth/AuthContext';
 import { shop } from '../../config/shop';
+import { browserSurfacePolicy, trustedStorefrontHref } from '../../config/hostSurface';
 import { getSupabaseClient } from '../../lib/supabase/client';
 import { checkBusinessAccess, type BusinessAccess } from './businessAccess';
 import { StaffWorkspace } from './StaffWorkspace';
@@ -37,17 +38,24 @@ function AdminAccess({ token }: { token: string }) {
 export function AdminPage() {
   const { session, loading, signIn, error } = useAuth();
   const location=useLocation();
+  const surface=browserSurfacePolicy();
+  const storefrontHref=trustedStorefrontHref(surface);
+  const accountHref=trustedStorefrontHref(surface,'/account');
   const [starting,setStarting]=useState(false);
   async function enter(){setStarting(true);try{await signIn(location.pathname+location.search+location.hash);}finally{setStarting(false);}}
   return <section className="admin-page">
     <header className="admin-masthead">
-      <Link to="/" className="brand" aria-label={`${shop.name} home`}>{shop.name}<span className="brand-dot" aria-hidden="true">✳</span></Link>
+      {surface.surface === 'admin'
+        ? <a href={storefrontHref} className="brand" aria-label={`${shop.name} home`}>{shop.name}<span className="brand-dot" aria-hidden="true">✳</span></a>
+        : <Link to="/" className="brand" aria-label={`${shop.name} home`}>{shop.name}<span className="brand-dot" aria-hidden="true">✳</span></Link>}
       <span className="admin-masthead-label">Administration</span>
-      <Link to="/" className="admin-storefront-link">View Storefront <span aria-hidden="true">↗</span></Link>
+      {surface.surface === 'admin'
+        ? <a href={storefrontHref} className="admin-storefront-link">View Storefront <span aria-hidden="true">↗</span></a>
+        : <Link to="/" className="admin-storefront-link">View Storefront <span aria-hidden="true">↗</span></Link>}
     </header>
     {loading ? <AdminGate><p role="status">Restoring your session…</p></AdminGate> : session
       ? <AdminAccess key={`${session.user.id}:${session.access_token}`} token={session.access_token} />
-      : <AdminGate><p className="admin-access-intro">A focused workspace for the day-to-day care of your shop.</p><p>Sign in with your authorized Google account to continue. Access is checked after sign-in.</p><button type="button" className="button" disabled={starting} onClick={()=>void enter()}>{starting?'Opening Google…':'Sign in to administration'}</button><p className="small-note">Customer shopping and orders remain in <Link className="text-link" to="/account">your Account</Link>.</p></AdminGate>}
+      : <AdminGate><p className="admin-access-intro">A focused workspace for the day-to-day care of your shop.</p><p>Sign in with your authorized Google account to continue. Access is checked after sign-in.</p><button type="button" className="button" disabled={starting} onClick={()=>void enter()}>{starting?'Opening Google…':'Sign in to administration'}</button><p className="small-note">Customer shopping and orders remain in {surface.surface === 'admin' ? <a className="text-link" href={accountHref}>your Account</a> : <Link className="text-link" to="/account">your Account</Link>}.</p></AdminGate>}
     {error&&<p role="alert" className="admin-session-error">{error}</p>}
   </section>;
 }

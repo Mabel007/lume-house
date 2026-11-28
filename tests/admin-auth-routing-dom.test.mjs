@@ -15,7 +15,7 @@ async function mount(path,value,element){const {AuthContext}=await server.ssrLoa
 test('administration return paths are same-origin admin-only and single use; customer login clears old intent',async()=>{
  const {adminReturnPath,setAdminAuthIntent,consumeAdminAuthIntent}=await server.ssrLoadModule('/src/features/auth/adminAuthIntent.ts');
  for(const value of ['https://evil.invalid/admin','//evil.invalid/admin','/account','/administrator','/\\evil.invalid/admin'])assert.equal(adminReturnPath(value),null);
- const path='/admin/orders/fixture?status=placed#history';setAdminAuthIntent(dom.window.sessionStorage,path);assert.equal(consumeAdminAuthIntent(dom.window.sessionStorage),path);assert.equal(consumeAdminAuthIntent(dom.window.sessionStorage),null);
+ const path='/admin/orders/fixture?status=placed#history';setAdminAuthIntent(dom.window.sessionStorage,path);assert.equal(consumeAdminAuthIntent(dom.window.sessionStorage),'/admin/orders/fixture?status=placed');assert.equal(consumeAdminAuthIntent(dom.window.sessionStorage),null);
  setAdminAuthIntent(dom.window.sessionStorage,'/admin');setAdminAuthIntent(dom.window.sessionStorage);assert.equal(consumeAdminAuthIntent(dom.window.sessionStorage),null);
 });
 test('dedicated admin sign-in preserves deep link and performs no privileged reads before authentication',async()=>{

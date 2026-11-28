@@ -39,11 +39,10 @@ main h3, .about-values-grid h3, .admin-screen h3, .admin-screen h4, .order-snaps
 .announcement, .announcement span, .product-category, .product-badge, .product-index, .currency-note, .section-heading > p, .muted, .account-email, .order-date, .status-pill, .order-snapshot .status-pill, .order-items span, .summary-items span, .variant-option-price, .order-item-options, .feedback, .edit-pieces figcaption, .admin-nav-summary, .admin-sidebar-note, .admin-account-email, .admin-order-identity time, .admin-order-list dt, .admin-screen .status-pill, .admin-screen .order-date, .admin-screen .order-item-options, .order-activity time, .order-activity-note { font-size: var(--type-meta); line-height: 1.6; overflow-wrap: anywhere; }
 .announcement span { opacity: 1; letter-spacing: .025em; }
 .product-category, .product-description, .currency-note, .hero-note, .account-email, .order-date, .admin-order-list dt, .admin-order-identity time { color: #4c574a; }
-.hero-note, .small-note, .email-information .small-note, .admin-screen .small-note, .account-note > p:not(.eyebrow), .footer-bottom, .footer-staff-access p { font-size: var(--type-tertiary); line-height: 1.6; }
+.hero-note, .small-note, .email-information .small-note, .admin-screen .small-note, .account-note > p:not(.eyebrow), .footer-bottom { font-size: var(--type-tertiary); line-height: 1.6; }
 .commerce-footer p { font-size: var(--type-tertiary); line-height: 1.6; }
 .footer-links a, .footer-brand > a:not(.brand) { font-size: var(--type-footer); }
 .footer-links h2 { font-size: var(--type-eyebrow); line-height: 1.4; letter-spacing: .025em; }
-.footer-staff-access a { font-size: var(--type-functional); }
 .admin-screen .order-snapshot h3 { font-size: var(--type-h3); }
 .order-snapshot p, .order-activity p { line-height: 1.6; }
 .order-information, .order-detail-content, .cart-row-detail, .summary-items li > div { min-width: 0; }

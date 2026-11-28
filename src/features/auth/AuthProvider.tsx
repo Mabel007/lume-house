@@ -5,6 +5,7 @@ import { AuthContext, createSignOutController, type SignOutResult } from "./Auth
 import { authRedirect, startGoogleSignIn, watchSession } from "./auth";
 import { setAdminAuthIntent } from './adminAuthIntent';
 import { clearCustomerAuthReturn } from './customerAuthIntent';
+import { browserSurfacePolicy } from '../../config/hostSurface';
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [sessionGeneration, setSessionGeneration] = useState(0);
@@ -29,7 +30,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
   async function signIn(adminReturnTo?: string) {
     setError(null);
-    try { if(adminReturnTo)clearCustomerAuthReturn();setAdminAuthIntent(window.sessionStorage, adminReturnTo); await startGoogleSignIn(getSupabaseClient(), authRedirect(window.location.origin, import.meta.env.VITE_AUTH_REDIRECT_URL)); }
+    try { if(adminReturnTo)clearCustomerAuthReturn();setAdminAuthIntent(window.sessionStorage, adminReturnTo); const surface=browserSurfacePolicy(); await startGoogleSignIn(getSupabaseClient(), authRedirect(window.location.origin, import.meta.env.VITE_AUTH_REDIRECT_URL, surface.surface)); }
     catch { try { setAdminAuthIntent(window.sessionStorage); } catch { /* Browser storage may be unavailable. */ } setError("Google sign-in could not start. Please try again."); }
   }
   const requestSignOut = useCallback(async (): Promise<SignOutResult> => {
