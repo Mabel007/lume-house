@@ -34,37 +34,104 @@ function findCard(surface: Element | null, addressId: string): Element | null {
 }
 
 export function AddressManager() {
-  const { session } = useAuth();
+  const { session, sessionGeneration = 0 } = useAuth();
+  const currentUserId = session?.user?.id ?? null;
+  const sessionKey = `${currentUserId ?? ''}:${sessionGeneration}`;
+  const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
   const [addresses, setAddresses] = useState<SavedAddress[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(currentUserId));
   const [editing, setEditing] = useState<SavedAddress | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<SavedAddress | null>(null);
   const [deletion, setDeletion] = useState<Deletion | null>(null);
   const surface = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const reloadActive = useRef(true);
+  const readGeneration = useRef(0);
+  const retryInFlight = useRef(false);
+  const busyRef = useRef(false);
+  const sessionKeyRef = useRef({ userId: currentUserId, generation: sessionGeneration });
+
+  if (prevSessionKey !== sessionKey) {
+    setPrevSessionKey(sessionKey);
+    setAddresses([]);
+    setError(null);
+    setEditing(null);
+    setShowForm(false);
+    setPendingDelete(null);
+    setDeletion(null);
+    setReloading(false);
+    setLoading(Boolean(currentUserId));
+  }
+
+  function isCurrentSession(userId: string | null, sessionGen: number): boolean {
+    return (
+      sessionKeyRef.current.userId === userId &&
+      sessionKeyRef.current.generation === sessionGen
+    );
+  }
 
   useEffect(() => {
-    if (!session?.user?.id) return;
-    const userId = session.user.id;
+    sessionKeyRef.current = { userId: currentUserId, generation: sessionGeneration };
+    const generation = ++readGeneration.current;
+    retryInFlight.current = false;
+
+    if (!currentUserId) {
+      return () => {
+        readGeneration.current += 1;
+      };
+    }
+
+    const userId = currentUserId;
+    const sessionGen = sessionGeneration;
     let active = true;
     async function load() {
       try {
-        setLoading(true);
-        setError(null);
         const data = await listAddresses(getSupabaseClient(), userId);
-        if (active) setAddresses(data);
+        if (
+          active &&
+          reloadActive.current &&
+          readGeneration.current === generation &&
+          isCurrentSession(userId, sessionGen)
+        ) {
+          setAddresses(data);
+        }
       } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : 'Failed to load addresses');
+        if (
+          active &&
+          reloadActive.current &&
+          readGeneration.current === generation &&
+          isCurrentSession(userId, sessionGen)
+        ) {
+          setError(err instanceof Error ? err.message : 'Failed to load addresses');
+        }
       } finally {
-        if (active) setLoading(false);
+        if (
+          active &&
+          reloadActive.current &&
+          readGeneration.current === generation &&
+          isCurrentSession(userId, sessionGen)
+        ) {
+          setLoading(false);
+        }
       }
     }
     void load();
-    return () => { active = false; };
-  }, [session?.user?.id]);
+    return () => {
+      active = false;
+      readGeneration.current += 1;
+    };
+  }, [currentUserId, sessionGeneration]);
+
+  // Guards every reload() result so state is never applied after unmount.
+  useEffect(() => {
+    reloadActive.current = true;
+    return () => { reloadActive.current = false; };
+  }, []);
 
   useEffect(() => {
     if (!deletion) return;
@@ -85,69 +152,122 @@ export function AddressManager() {
     if (!focusControl(opener)) focusControl(heading.current);
   }, [deletion]);
 
-  async function reload() {
-    if (!session?.user?.id) return;
-    const userId = session.user.id;
+  async function reload(expectedUserId?: string, expectedSessionGen?: number): Promise<boolean> {
+    if (!reloadActive.current) return false;
+    const userId = expectedUserId ?? sessionKeyRef.current.userId;
+    const sessionGen = expectedSessionGen ?? sessionKeyRef.current.generation;
+    if (!userId || !isCurrentSession(userId, sessionGen)) return false;
+    const generation = ++readGeneration.current;
+    setReloading(true);
     try {
-      setError(null);
       const data = await listAddresses(getSupabaseClient(), userId);
+      if (!reloadActive.current) return false;
+      if (!isCurrentSession(userId, sessionGen)) return false;
+      if (readGeneration.current !== generation) return false;
+      setError(null);
       setAddresses(data);
+      return true;
     } catch (err) {
+      if (!reloadActive.current) return false;
+      if (!isCurrentSession(userId, sessionGen)) return false;
+      if (readGeneration.current !== generation) return false;
       setError(err instanceof Error ? err.message : 'Failed to load addresses');
+      return false;
+    } finally {
+      // Only the latest read may clear the busy flag; an older read's finally
+      // cannot prematurely re-enable Retry while a newer read is pending.
+      if (readGeneration.current === generation && reloadActive.current) {
+        setReloading(false);
+      }
     }
   }
 
-  async function mutate(operation: () => Promise<void>, fallback: string) {
-    if (busy || !session?.user) return;
+  async function handleRetry(): Promise<void> {
+    if (retryInFlight.current || busyRef.current || !reloadActive.current) return;
+    const userId = sessionKeyRef.current.userId;
+    const sessionGen = sessionKeyRef.current.generation;
+    if (!userId) return;
+    retryInFlight.current = true;
+    try {
+      const ok = await reload(userId, sessionGen);
+      // Restore focus to a stable destination only when recovery
+      // succeeded, the component is still mounted, the session is still
+      // current, and the shopper has not moved focus elsewhere.
+      const active = document.activeElement;
+      if (
+        ok &&
+        reloadActive.current &&
+        isCurrentSession(userId, sessionGen) &&
+        (active === document.body || active === null || active === retryButton.current)
+      ) {
+        heading.current?.focus();
+      }
+    } finally {
+      retryInFlight.current = false;
+    }
+  }
+
+  async function mutate(
+    operation: (userId: string, sessionGen: number) => Promise<void>,
+    fallback: string
+  ) {
+    const userId = sessionKeyRef.current.userId;
+    const sessionGen = sessionKeyRef.current.generation;
+    if (busyRef.current || !userId) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      await operation();
+      await operation(userId, sessionGen);
     } catch (err) {
-      setError(err instanceof Error ? err.message : fallback);
+      if (reloadActive.current && isCurrentSession(userId, sessionGen)) {
+        setError(err instanceof Error ? err.message : fallback);
+      }
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (reloadActive.current) {
+        setBusy(false);
+      }
     }
   }
 
   function handleCreate(address: NewAddress) {
-    return mutate(async () => {
-      const userId = session?.user?.id;
-      if (!userId) return;
+    return mutate(async (userId, sessionGen) => {
       await createAddress(getSupabaseClient(), userId, address);
-      await reload();
+      if (!isCurrentSession(userId, sessionGen)) return;
+      await reload(userId, sessionGen);
+      if (!isCurrentSession(userId, sessionGen)) return;
       setShowForm(false);
     }, 'Failed to save address');
   }
 
   function handleUpdate(addressId: string, updates: Partial<NewAddress>) {
-    return mutate(async () => {
-      const userId = session?.user?.id;
-      if (!userId) return;
+    return mutate(async (userId, sessionGen) => {
       await updateAddress(getSupabaseClient(), addressId, userId, updates);
-      await reload();
+      if (!isCurrentSession(userId, sessionGen)) return;
+      await reload(userId, sessionGen);
+      if (!isCurrentSession(userId, sessionGen)) return;
       setEditing(null);
     }, 'Failed to update address');
   }
 
   async function handleDelete(addressId: string) {
     let removed = false;
-    await mutate(async () => {
-      const userId = session?.user?.id;
-      if (!userId) return;
+    await mutate(async (userId, sessionGen) => {
       await deleteAddress(getSupabaseClient(), addressId, userId);
-      await reload();
+      if (!isCurrentSession(userId, sessionGen)) return;
+      await reload(userId, sessionGen);
+      if (!isCurrentSession(userId, sessionGen)) return;
       removed = true;
     }, 'Failed to delete address');
     return removed;
   }
 
   function handleSetDefault(addressId: string) {
-    return mutate(async () => {
-      const userId = session?.user?.id;
-      if (!userId) return;
+    return mutate(async (userId, sessionGen) => {
       await setDefaultAddress(getSupabaseClient(), addressId, userId);
-      await reload();
+      if (!isCurrentSession(userId, sessionGen)) return;
+      await reload(userId, sessionGen);
     }, 'Failed to set default address');
   }
 
@@ -155,6 +275,8 @@ export function AddressManager() {
     const address = pendingDelete;
     setPendingDelete(null);
     if (!address) return;
+    const capturedUserId = currentUserId;
+    const capturedSessionGen = sessionGeneration;
     setDeletion({
       id: address.id,
       index: addresses.findIndex(item => item.id === address.id),
@@ -164,6 +286,7 @@ export function AddressManager() {
     // mutate() swallows the failure into `error`, so the resolved value is what distinguishes
     // a deleted row from one the shopper can retry.
     void handleDelete(address.id).then(removed => {
+      if (!reloadActive.current || !isCurrentSession(capturedUserId, capturedSessionGen)) return;
       setDeletion(current => current && current.id === address.id ? { ...current, phase: removed ? 'gone' : 'failed' } : current);
     });
   }
@@ -175,15 +298,26 @@ export function AddressManager() {
   return (
     <div ref={surface} className="address-manager" aria-busy={busy || undefined}>
       <h2 ref={heading} tabIndex={-1}>Saved Addresses</h2>
-      <p className="address-count" aria-live="polite">{addresses.length} of 5 addresses used</p>
+      {!error && (
+        <p className="address-count" aria-live="polite">{addresses.length} of 5 addresses used</p>
+      )}
       
       {error && (
         <div role="alert" className="address-error">
           {error}
+          <button
+            ref={retryButton}
+            type="button"
+            disabled={reloading || busy}
+            aria-busy={reloading || undefined}
+            onClick={() => { void handleRetry(); }}
+          >
+            Retry
+          </button>
         </div>
       )}
 
-      {addresses.length < 5 && !showForm && !editing && (
+      {!error && addresses.length < 5 && !showForm && !editing && (
         <button 
           type="button"
           className="add-address-btn"
@@ -216,6 +350,7 @@ export function AddressManager() {
 
       {editing && (
         <AddressForm
+          key={editing.id}
           address={editing}
           busy={busy}
           onSubmit={(updates) => handleUpdate(editing.id, updates)}
@@ -233,7 +368,7 @@ export function AddressManager() {
         />
       )}
 
-      {addresses.length === 0 && !showForm && (
+      {!error && addresses.length === 0 && !showForm && (
         <p className="no-addresses">No saved addresses yet. Add one to speed up checkout.</p>
       )}
     </div>

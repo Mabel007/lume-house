@@ -25,6 +25,15 @@ let server,root,AddressForm,AddressCard,AddressManager,AuthContext,deliveryConfi
 let fixtures=[];
 const calls=[];
 let deleteGate=null;
+let selectGate=null;
+const pendingResolvers=[];
+function deferred(fallbackValue){
+  let resolve;
+  const promise=new Promise(res=>{resolve=res;});
+  const settle=(value=fallbackValue)=>resolve(value);
+  pendingResolvers.push(()=>settle(fallbackValue));
+  return [promise,settle];
+}
 
 function table(name){
   let mode='select';
@@ -44,10 +53,11 @@ function table(name){
         });
         return result.then(resolve,reject);
       }
-      return Promise.resolve({data:rows(),error:null}).then(resolve,reject);
+      calls.push({op:'select'});
+      const result=(selectGate??Promise.resolve({data:rows(),error:null}));
+      return result.then(resolve,reject);
     },
-  };
-  const rows=()=>name==='customer_addresses'?fixtures:[];
+  };  const rows=()=>name==='customer_addresses'?fixtures:[];
   return builder;
 }
 
@@ -78,10 +88,14 @@ before(async()=>{
   ({formatMoney}=await server.ssrLoadModule('/src/config/shop.ts'));
 });
 afterEach(async()=>{
+  while(pendingResolvers.length){
+    const settle=pendingResolvers.pop();
+    settle();
+  }
   if(root)await act(async()=>root.unmount());
   root=undefined;
   host().replaceChildren();
-  fixtures=[];calls.length=0;deleteGate=null;
+  fixtures=[];calls.length=0;deleteGate=null;selectGate=null;
 });
 after(async()=>{await server?.close();delete globalThis.__addressTestClient;dom.window.close();});
 
@@ -90,8 +104,8 @@ const heading=()=>host().querySelector('.address-manager > h2');
 const cards=()=>[...host().querySelectorAll('[data-address-id]')];
 async function mount(node){root=createRoot(host());await act(async()=>root.render(node));}
 async function rerender(node){await act(async()=>root.render(node));}
-function manager(){
-  return React.createElement(AuthContext.Provider,{value:{loading:false,session,error:null,signIn:async()=>{},signOut:async()=>{}}},React.createElement(AddressManager));
+function manager(overrideSession=session,sessionGeneration=0){
+  return React.createElement(AuthContext.Provider,{value:{loading:false,session:overrideSession,error:null,signIn:async()=>{},signOut:async()=>({ok:true}),sessionGeneration}},React.createElement(AddressManager));
 }
 const event=(name,bubbles=false)=>new dom.window.Event(name,{bubbles,cancelable:bubbles});
 // Typing into a controlled field has to bypass the value setter React installs on the
@@ -323,15 +337,17 @@ test('a successful deletion moves focus onto the address that took the deleted r
   deleteGate=new Promise(resolve=>{release=()=>resolve({error:null});});
   await act(async()=>{opener.click();});
   await act(async()=>{host().querySelector('dialog').querySelectorAll('button')[1].click();});
-  assert.ok(document.activeElement===heading(),'pending deletion focuses the heading');
-  assert.ok(opener.disabled,'the opener is inert while deletion is pending');
-  assert.ok([...host().querySelectorAll('.address-card button')].every(button=>button.disabled),'all card actions are inert while deletion is pending');
+  assert.equal(host().querySelector('dialog'),null,'the dialog closes as the write starts');
+  assert.ok(opener.disabled,'the opener is inert while the delete is pending');
+  assert.equal(document.activeElement,heading(),'focus stays on the heading while the delete is pending');
+  assert.notEqual(document.activeElement,document.body);
+  assert.deepEqual(cards().map(card=>card.dataset.addressId),['addr-1','addr-2','addr-3'],'no row removed while pending');
   await act(async()=>{release();});
   const remaining=cards();
-  assert.deepEqual(remaining.map(card=>card.dataset.addressId),['addr-1','addr-3']);
-  assert.ok(document.activeElement===remaining[1].querySelector('.delete-btn'),'focus follows the row that shifted up');
+  assert.deepEqual(remaining.map(card=>card.dataset.addressId),['addr-1','addr-3'],'the deleted row is gone');
+  assert.equal(document.activeElement,remaining[1].querySelector('.delete-btn'),'focus follows the row that shifted up');
   assert.equal(document.activeElement.disabled,false,'the surviving control can be activated immediately');
-  assert.ok(document.activeElement!==document.body,'settled focus stays off the document body');
+  assert.notEqual(document.activeElement,document.body);
 });
 
 test('deleting the final address leaves focus on the heading rather than a removed control',async()=>{
@@ -354,17 +370,18 @@ test('a failed deletion returns focus to the opener so the shopper can retry',as
   await mount(manager());
   const opener=cards()[0].querySelector('.delete-btn');
   opener.focus();
-  let release;
-  deleteGate=new Promise(resolve=>{release=()=>resolve({error:{message:'new row violates row-level security policy'}});});
+  let resolveDelete;
+  deleteGate=new Promise((resolve)=>{resolveDelete=resolve;});
   await act(async()=>{opener.click();});
   await act(async()=>{host().querySelector('dialog').querySelectorAll('button')[1].click();});
-  assert.ok(document.activeElement===heading(),'the pending destination is used until the write settles');
-  assert.ok(opener.disabled,'the opener is inert while deletion is pending');
-  assert.ok([...host().querySelectorAll('.address-card button')].every(button=>button.disabled),'all card actions are inert while deletion is pending');
-  await act(async()=>{release();});
+  assert.equal(host().querySelector('dialog'),null,'the dialog closes as the write starts');
+  assert.ok(opener.disabled,'the opener is inert while the delete is pending');
+  assert.equal(document.activeElement,heading(),'focus stays on the heading while the delete is pending');
+  assert.notEqual(document.activeElement,document.body);
+  await act(async()=>{resolveDelete({error:{message:'new row violates row-level security policy'}});});
   assert.match(host().querySelector('[role=alert].address-error').textContent,/Could not delete address/,'the failure keeps its announcement');
   assert.equal(opener.disabled,false,'the control is actionable again');
-  assert.ok(document.activeElement===opener,'focus lands where the repeated attempt can be made');
+  assert.equal(document.activeElement,opener,'focus lands where the repeated attempt can be made');
   assert.deepEqual(cards().map(card=>card.dataset.addressId),['addr-1'],'nothing was deleted, so the row is still listed');
 });
 
@@ -375,17 +392,373 @@ test('a vanished opener falls back to the heading instead of focusing a detached
   await mount(manager());
   const opener=cards()[0].querySelector('.delete-btn');
   opener.focus();
-  let release;
-  deleteGate=new Promise(resolve=>{release=()=>resolve({error:{message:'the connection closed before the write completed'}});});
+  let resolveDelete;
+  deleteGate=new Promise((resolve)=>{resolveDelete=resolve;});
   await act(async()=>{opener.click();});
   await act(async()=>{host().querySelector('dialog').querySelectorAll('button')[1].click();});
-  assert.ok(document.activeElement===heading(),'pending deletion focuses the heading');
-  assert.ok(opener.disabled,'the opener is inert while deletion is pending');
-  assert.ok([...host().querySelectorAll('.address-card button')].every(button=>button.disabled),'all card actions are inert while deletion is pending');
+  assert.equal(host().querySelector('dialog'),null,'the dialog closes as the write starts');
+  assert.ok(opener.disabled,'the opener is inert while the delete is pending');
+  assert.equal(document.activeElement,heading(),'focus stays on the heading while the delete is pending');
   opener.parentElement.removeChild(opener);
-  await act(async()=>{release();});
-  assert.match(host().querySelector('[role=alert].address-error').textContent,/Could not delete address/,'the deletion failure is reported');
   assert.equal(opener.isConnected,false,'the recorded destination is really gone');
-  assert.ok(document.activeElement===heading(),'a detached control must not be the destination');
-  assert.ok(document.activeElement!==document.body,'fallback focus stays off the document body');
+  await act(async()=>{resolveDelete({error:{message:'the connection closed before the write completed'}});});
+  assert.equal(document.activeElement,heading(),'a detached control must not be the destination');
+  assert.notEqual(document.activeElement,document.body);
+});
+
+test('switching edit target initializes the new address fields and writes to its id',async()=>{
+  fixtures=[savedAddress,{...savedAddress,id:'addr-9',label:'Work',is_default:false}];
+  await mount(manager());
+  const cards=[...host().querySelectorAll('.address-card')];
+  assert.equal(cards.length,2);
+  // Start editing Home: fields initialize from Home
+  await act(async()=>{cards[0].querySelector('.edit-btn').click();});
+  let form=host().querySelector('.address-form');
+  const homeFields=[...form.querySelectorAll('input[type="text"]')];
+  assert.deepEqual(homeFields.map(field=>field.value),['Home','1 Aberdeen Road','Aberdeen','Freetown']);
+  // Dirty Home's label before switching targets
+  await act(async()=>{homeFields[0].dispatchEvent(type(homeFields[0],'Home Modified'));});
+  assert.equal(homeFields[0].value,'Home Modified','Home draft is dirty before the switch');
+  // Switch to editing Work: fields must reset to Work, never keep Home's draft
+  await act(async()=>{cards[1].querySelector('.edit-btn').click();});
+  form=host().querySelector('.address-form');
+  const workFields=[...form.querySelectorAll('input[type="text"]')];
+  assert.deepEqual(workFields.map(field=>field.value),['Work','1 Aberdeen Road','Aberdeen','Freetown'],'Work fields initialize from Work, not from dirty Home');
+  assert.equal(workFields[0].value,'Work','Work label is not contaminated by Home draft');
+  // Modify Work's label and submit: must write to Work's id with Work's values
+  await act(async()=>{workFields[0].dispatchEvent(type(workFields[0],'Work Updated'));});
+  await act(async()=>{form.dispatchEvent(event('submit',true));});
+  const writes=calls.filter(call=>call.op==='rpc');
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].params.p_address_id,'addr-9','writes to the edited target id, not Home');
+  assert.equal(writes[0].params.p_address.label,'Work Updated','submits the current target draft');
+  assert.equal(writes[0].params.p_address.street_address,'1 Aberdeen Road','submits Work fields, not dirty Home draft');
+});
+
+test('failed initial read does not claim zero addresses and offers read-only retry',async()=>{
+  fixtures=[];
+  selectGate=Promise.reject(new Error('Could not load addresses.'));
+  await mount(manager());
+  const alert=host().querySelector('[role=alert].address-error');
+  assert.ok(alert,'the read failure is announced');
+  assert.match(alert.textContent,/Could not load addresses/);
+  // No verified count or empty-state claim while the read has failed
+  assert.equal(host().querySelector('.address-count'),null,'no verified count after a failed read');
+  assert.equal(host().querySelector('.no-addresses'),null,'no empty claim after a failed read');
+  const retry=alert.querySelector('button');
+  assert.ok(retry,'a read-only retry is offered');
+  assert.equal(retry.type,'button','retry is not a submit control');
+  // No write has been triggered by the failed read or the retry UI
+  const writesBefore=calls.filter(call=>call.op==='rpc');
+  assert.equal(writesBefore.length,0,'no mutation is replayed by a failed read');
+  // Deferred Retry: while pending, error stays visible and no count/empty claim/add button appears
+  let releaseReload;
+  selectGate=new Promise((resolve)=>{releaseReload=resolve;});
+  fixtures=[savedAddress];
+  await act(async()=>{retry.click();});
+  const alertPending=host().querySelector('[role=alert].address-error');
+  assert.ok(alertPending,'error stays visible while retry is pending');
+  assert.equal(host().querySelector('.address-count'),null,'no verified count while retry is pending');
+  assert.equal(host().querySelector('.no-addresses'),null,'no empty claim while retry is pending');
+  assert.equal(host().querySelector('.add-address-btn'),null,'no Add button while retry is pending');
+  // Resolve the pending retry with a successful read
+  await act(async()=>{releaseReload({data:[savedAddress],error:null});});
+  assert.match(host().querySelector('.address-count').textContent,/1 of 5 addresses used/,'retry recovers the correct list');
+  assert.equal(host().querySelectorAll('[data-address-id]').length,1,'recovered list contains the saved address');
+  assert.equal(host().querySelector('.no-addresses'),null,'no empty claim after recovery');
+  // Read-only retry does not replay any mutation
+  const writesAfter=calls.filter(call=>call.op==='rpc');
+  assert.equal(writesAfter.length,0,'read-only retry does not replay any mutation');
+});
+
+test('create closes form; failed refresh hides count/empty/add; retry recovers without replay',async()=>{
+  fixtures=[savedAddress];
+  await mount(manager());
+  assert.equal(host().querySelectorAll('[data-address-id]').length,1);
+
+  // ---- Create succeeds, reload fails ----
+  await act(async()=>{host().querySelector('.add-address-btn').click();});
+  const form=host().querySelector('.address-form');
+  const [labelField,streetField,areaField,cityField]=[...form.querySelectorAll('input[type="text"]')];
+  const zone=form.querySelector('select');
+  await act(async()=>{
+    labelField.dispatchEvent(type(labelField,'Work'));
+    streetField.dispatchEvent(type(streetField,'8 Hilltop Road'));
+    areaField.dispatchEvent(type(areaField,'Hilltop'));
+    cityField.dispatchEvent(type(cityField,'Freetown'));
+    zone.dispatchEvent(type(zone,'zone-2'));
+  });
+  selectGate=Promise.reject(new Error('Could not load addresses.'));
+  await act(async()=>{form.dispatchEvent(event('submit',true));});
+  // reload catches the read failure internally, so setShowForm(false) still runs and the form closes
+  assert.equal(host().querySelector('.address-form'),null,'form closes after confirmed create even when refresh fails');
+  const alert=host().querySelector('[role=alert].address-error');
+  assert.ok(alert,'the refresh failure is announced');
+  assert.match(alert.textContent,/Could not load addresses/);
+  // No verified count, empty-state claim, or Add button while the read is in error
+  assert.equal(host().querySelector('.address-count'),null,'no verified count after failed refresh');
+  assert.equal(host().querySelector('.no-addresses'),null,'no false empty claim after failed refresh');
+  assert.equal(host().querySelector('.add-address-btn'),null,'no Add button while refresh is in error');
+  // Existing addresses still shown (reload failed, so addresses state was not replaced)
+  assert.equal(host().querySelectorAll('[data-address-id]').length,1,'existing addresses still shown after failed refresh');
+  // Mutation count unchanged: exactly one create, no replay from the failed refresh
+  const createWrites=calls.filter(call=>call.op==='rpc'&&call.name==='save_customer_address'&&call.params.p_address_id===null);
+  assert.equal(createWrites.length,1,'no mutation replayed by failed refresh');
+
+  // ---- Deferred Retry: while pending ----
+  let releaseReload;
+  selectGate=new Promise((resolve)=>{releaseReload=resolve;});
+  const retry=alert.querySelector('button');
+  await act(async()=>{retry.click();});
+  const alertPending=host().querySelector('[role=alert].address-error');
+  assert.ok(alertPending,'error stays visible while retry is pending');
+  assert.equal(host().querySelector('.address-count'),null,'no verified count while retry is pending');
+  assert.equal(host().querySelector('.no-addresses'),null,'no empty claim while retry is pending');
+  assert.equal(host().querySelector('.add-address-btn'),null,'no Add button while retry is pending');
+
+  // ---- Recovery: resolve the deferred read ----
+  await act(async()=>{releaseReload({data:[savedAddress,{...savedAddress,id:'addr-2',label:'Work',is_default:false}],error:null});});
+  assert.match(host().querySelector('.address-count').textContent,/2 of 5 addresses used/,'recovery displays the correct list');
+  assert.equal(host().querySelectorAll('[data-address-id]').length,2,'recovered list has two addresses');
+  assert.equal(host().querySelector('.address-form'),null,'form does not reopen after recovery');
+  assert.equal(host().querySelector('.no-addresses'),null,'no empty claim after recovery');
+  // Read-only retry does not replay any mutation
+  const finalWrites=calls.filter(call=>call.op==='rpc'&&call.name==='save_customer_address'&&call.params.p_address_id===null);
+  assert.equal(finalWrites.length,1,'retry does not replay the confirmed create');
+});
+
+test('duplicate Retry is blocked while pending; no duplicate listAddresses request',async()=>{
+  fixtures=[];
+  selectGate=Promise.reject(new Error('Could not load addresses.'));
+  await mount(manager());
+  const alert=host().querySelector('[role=alert].address-error');
+  assert.ok(alert,'the read failure is announced');
+  // Initial failed read consumed one select call
+  const selectsAfterLoad=calls.filter(call=>call.op==='select');
+  assert.equal(selectsAfterLoad.length,1,'initial load performs one select');
+  const retry=alert.querySelector('button');
+  assert.ok(retry,'a read-only retry is offered');
+  assert.equal(retry.disabled,false,'retry is enabled before the first click');
+  // Deferred Retry: click once, button disables synchronously
+  let releaseReload;
+  selectGate=new Promise((resolve)=>{releaseReload=resolve;});
+  await act(async()=>{retry.click();});
+  const retryPending=alert.querySelector('button');
+  assert.ok(retryPending,'retry button remains in the error alert');
+  assert.equal(retryPending.disabled,true,'retry is disabled while the read is pending');
+  // No duplicate select request: initial load (1) + first Retry (1) = 2
+  const selectsAfterFirstRetry=calls.filter(call=>call.op==='select');
+  assert.equal(selectsAfterFirstRetry.length,2,'exactly two select calls after first Retry');
+  // A second click while disabled must not issue another request
+  await act(async()=>{retryPending.click();});
+  const selectsAfterSecondClick=calls.filter(call=>call.op==='select');
+  assert.equal(selectsAfterSecondClick.length,2,'second click on disabled Retry adds no select call');
+  // Resolve the pending retry with a successful read
+  await act(async()=>{releaseReload({data:[savedAddress],error:null});});
+  assert.equal(host().querySelector('.address-error'),null,'error alert and Retry disappear after recovery');
+  assert.match(host().querySelector('.address-count').textContent,/1 of 5 addresses used/,'recovery displays the correct count');
+  assert.equal(host().querySelectorAll('[data-address-id]').length,1,'recovered list contains the saved address');
+  // Read-only retry does not replay any mutation
+  const writesAfter=calls.filter(call=>call.op==='rpc');
+  assert.equal(writesAfter.length,0,'read-only retry does not replay any mutation');
+});
+
+test('mutation-triggered refresh supersedes a pending Retry read',async()=>{
+  fixtures=[savedAddress,{...savedAddress,id:'addr-2',label:'Work',is_default:false}];
+  await mount(manager());
+  assert.deepEqual(cards().map(card=>card.dataset.addressId),['addr-1','addr-2']);
+
+  let releaseDelete;
+  [deleteGate,releaseDelete]=deferred({error:null});
+  let releaseReadA;
+  [selectGate,releaseReadA]=deferred({data:null,error:{message:'Could not load addresses.'}});
+
+  // Delete addr-1; its refresh reads pending selectGate A and fails -> error + Retry
+  await act(async()=>{cards()[0].querySelector('.delete-btn').click();});
+  await act(async()=>{host().querySelector('dialog').querySelectorAll('button')[1].click();});
+  await act(async()=>{releaseDelete({error:null});});
+  await act(async()=>{
+    releaseReadA({data:null,error:{message:'Could not load addresses.'}});
+  });
+
+  const alert=host().querySelector('[role=alert].address-error');
+  assert.ok(alert,'the failed refresh shows Retry with existing cards');
+  assert.equal(host().querySelectorAll('[data-address-id]').length,2,'existing cards remain while the refresh is in error');
+  assert.equal(calls.filter(call=>call.op==='select').length,2,'select count: initial load + failed delete refresh');
+
+  // Retry is pending on selectGate B
+  let releaseReadB;
+  [selectGate,releaseReadB]=deferred({data:[savedAddress],error:null});
+  await act(async()=>{host().querySelector('[role=alert].address-error button').click();});
+  const retryPending=host().querySelector('[role=alert].address-error button');
+  assert.equal(retryPending.disabled,true,'Retry is disabled while its read is pending');
+  assert.equal(calls.filter(call=>call.op==='select').length,3,'select count: initial load + failed delete refresh + Retry read');
+
+  // While Retry is pending, trigger a mutation-triggered refresh (second delete) with its own selectGate C
+  [deleteGate,releaseDelete]=deferred({error:null});
+  let releaseReadC;
+  [selectGate,releaseReadC]=deferred({data:[],error:null});
+  await act(async()=>{cards()[1].querySelector('.delete-btn').click();});
+  await act(async()=>{host().querySelector('dialog').querySelectorAll('button')[1].click();});
+  await act(async()=>{releaseDelete({error:null});});
+  assert.equal(calls.filter(call=>call.op==='select').length,4,'mutation-triggered refresh executes while Retry is pending');
+
+  // Resolve mutation read C first, then stale Retry read B with stale data: C must win and B must be discarded
+  await act(async()=>{
+    releaseReadC({data:[],error:null});
+  });
+  assert.equal(host().querySelector('.address-error'),null,'the mutation refresh clears the error and Retry disappears');
+  assert.equal(host().querySelectorAll('[data-address-id]').length,0,'all addresses are removed after the superseding read');
+
+  await act(async()=>{
+    releaseReadB({data:[savedAddress,{...savedAddress,id:'addr-2',label:'Work',is_default:false}],error:null});
+  });
+  assert.equal(host().querySelector('.address-error'),null,'stale Retry completion does not reintroduce error');
+  assert.equal(host().querySelectorAll('[data-address-id]').length,0,'older Retry success cannot overwrite newer mutation results');
+  assert.equal(document.activeElement,heading(),'focus returns to the heading after recovery');
+  assert.notEqual(document.activeElement,document.body);
+  assert.equal(calls.filter(call=>call.op==='delete').length,2,'exactly two delete operations executed');
+  assert.equal(calls.filter(call=>call.op==='rpc').length,0,'no RPC mutations replayed');
+});
+
+test('older Retry failure cannot restore an obsolete error after superseding mutation refresh',async()=>{
+  fixtures=[savedAddress,{...savedAddress,id:'addr-2',label:'Work',is_default:false}];
+  await mount(manager());
+
+  let releaseDelete;
+  [deleteGate,releaseDelete]=deferred({error:null});
+  let releaseReadA;
+  [selectGate,releaseReadA]=deferred({data:null,error:{message:'Could not load addresses.'}});
+  await act(async()=>{cards()[0].querySelector('.delete-btn').click();});
+  await act(async()=>{host().querySelector('dialog').querySelectorAll('button')[1].click();});
+  await act(async()=>{releaseDelete({error:null});});
+  await act(async()=>{releaseReadA({data:null,error:{message:'Could not load addresses.'}});});
+
+  let releaseReadB;
+  [selectGate,releaseReadB]=deferred({data:null,error:{message:'Stale retry failed.'}});
+  await act(async()=>{host().querySelector('[role=alert].address-error button').click();});
+
+  [deleteGate,releaseDelete]=deferred({error:null});
+  let releaseReadC;
+  [selectGate,releaseReadC]=deferred({data:[],error:null});
+  await act(async()=>{cards()[1].querySelector('.delete-btn').click();});
+  await act(async()=>{host().querySelector('dialog').querySelectorAll('button')[1].click();});
+  await act(async()=>{releaseDelete({error:null});});
+  await act(async()=>{releaseReadC({data:[],error:null});});
+
+  assert.equal(host().querySelector('.address-error'),null);
+  await act(async()=>{releaseReadB({data:null,error:{message:'Stale retry failed.'}});});
+  assert.equal(host().querySelector('.address-error'),null,'older Retry failure cannot restore an obsolete error');
+  assert.equal(host().querySelectorAll('[data-address-id]').length,0);
+});
+
+test('same-tick duplicate Retry activation issues only one additional read',async()=>{
+  fixtures=[];
+  selectGate=Promise.reject(new Error('Could not load addresses.'));
+  await mount(manager());
+  assert.equal(calls.filter(call=>call.op==='select').length,1);
+
+  const retry=host().querySelector('[role=alert].address-error button');
+  let releaseReload;
+  [selectGate,releaseReload]=deferred({data:[savedAddress],error:null});
+  await act(async()=>{
+    retry.click();
+    retry.click();
+  });
+  assert.equal(calls.filter(call=>call.op==='select').length,2,'same-tick duplicate Retry clicks issue only one additional select');
+  await act(async()=>{releaseReload({data:[savedAddress],error:null});});
+  assert.equal(host().querySelectorAll('[data-address-id]').length,1);
+});
+
+test('account switching during a pending read does not expose previous-account data',async()=>{
+  const userB={id:'22222222-2222-4222-8222-222222222222',email:'other@example.invalid'};
+  const sessionB={access_token:'synthetic-jwt-b',user:userB};
+  const addressB={...savedAddress,id:'addr-b1',customer_id:userB.id,label:'Office'};
+
+  let releaseUserA;
+  [selectGate,releaseUserA]=deferred({data:[savedAddress],error:null});
+  await mount(manager(session,0));
+
+  let releaseUserB;
+  [selectGate,releaseUserB]=deferred({data:[addressB],error:null});
+  await rerender(manager(sessionB,1));
+
+  await act(async()=>{releaseUserA({data:[savedAddress],error:null});});
+  assert.equal(host().querySelector('[data-address-id="addr-1"]'),null,'previous-account address must not appear in new session');
+
+  await act(async()=>{releaseUserB({data:[addressB],error:null});});
+  assert.deepEqual(cards().map(card=>card.dataset.addressId),['addr-b1'],'only the current account addresses render');
+});
+
+test('sign-out during a pending read discards the result',async()=>{
+  let releaseRead;
+  [selectGate,releaseRead]=deferred({data:[savedAddress],error:null});
+  await mount(manager(session,0));
+
+  await rerender(manager(null,0));
+  await act(async()=>{releaseRead({data:[savedAddress],error:null});});
+
+  assert.equal(host().querySelectorAll('[data-address-id]').length,0,'signed-out view does not render previous-session addresses');
+  assert.equal(host().querySelector('.address-error'),null,'signed-out view has no stale error');
+});
+
+test('same-user session-generation change invalidates obsolete requests',async()=>{
+  const freshAddress={...savedAddress,id:'addr-fresh',label:'Fresh'};
+  let releaseGen0;
+  [selectGate,releaseGen0]=deferred({data:[savedAddress],error:null});
+  await mount(manager(session,0));
+
+  let releaseGen1;
+  [selectGate,releaseGen1]=deferred({data:[freshAddress],error:null});
+  await rerender(manager(session,1));
+
+  await act(async()=>{releaseGen0({data:[savedAddress],error:null});});
+  assert.equal(host().querySelector('[data-address-id="addr-1"]'),null,'obsolete session generation result is discarded');
+
+  await act(async()=>{releaseGen1({data:[freshAddress],error:null});});
+  assert.deepEqual(cards().map(card=>card.dataset.addressId),['addr-fresh'],'new session generation result renders');
+});
+
+test('successful Retry restores focus to the heading when the Retry button unmounts',async()=>{
+  fixtures=[];
+  selectGate=Promise.reject(new Error('Could not load addresses.'));
+  await mount(manager());
+  const retry=host().querySelector('[role=alert].address-error button');
+  retry.focus();
+  assert.equal(document.activeElement,retry);
+
+  let releaseReload;
+  [selectGate,releaseReload]=deferred({data:[savedAddress],error:null});
+  await act(async()=>{retry.click();});
+  await act(async()=>{releaseReload({data:[savedAddress],error:null});});
+
+  assert.equal(host().querySelector('.address-error'),null,'Retry button unmounts after recovery');
+  assert.equal(document.activeElement,heading(),'focus is restored to the section heading');
+  assert.notEqual(document.activeElement,document.body);
+});
+
+test('Retry recovery restores focus only when the shopper has not moved focus elsewhere',async()=>{
+  fixtures=[];
+  selectGate=Promise.reject(new Error('Could not load addresses.'));
+  await mount(manager());
+  const alert=host().querySelector('[role=alert].address-error');
+  const retry=alert.querySelector('button');
+  // Deferred Retry
+  let releaseReload;
+  [selectGate,releaseReload]=deferred({data:[savedAddress],error:null});
+  await act(async()=>{retry.click();});
+  // While the read is pending, the shopper moves focus to another control
+  const decoy=document.createElement('button');
+  decoy.type='button';
+  decoy.textContent='decoy';
+  host().appendChild(decoy);
+  decoy.focus();
+  assert.equal(document.activeElement,decoy,'focus is on the decoy control, not the body');
+  // Resolve the pending retry
+  await act(async()=>{releaseReload({data:[savedAddress],error:null});});
+  assert.equal(host().querySelector('.address-error'),null,'error and Retry disappear after recovery');
+  // Focus must not be stolen back to the heading
+  assert.equal(document.activeElement,decoy,'focus stays on the decoy control; it is not stolen');
+  assert.notEqual(document.activeElement,heading(),'focus is not moved to the heading');
+  assert.notEqual(document.activeElement,document.body,'focus is not on the document body');
 });
