@@ -1,10 +1,6 @@
-# Lumé House Supabase
+# Lumé House Supabase backend
 
-## Current hosted state
-
-Existing project **Lumé House**, reference wyvsbzcltrhnjeuijsva, is active. Migrations 00100–00600 are applied. Hosted catalogue has 20 active NLE products matching local catalogue/photography. Google Auth, profiles, authenticated carts, trusted checkout, durable orders/history and Resend confirmation work. place-order and order-email are deployed/active; Resend is configured server-side.
-
-Genuine human E2E verified login, profile/cart refresh, checkout, durable order/history/details, logout privacy and restoration. Resend accepted/sent a genuine confirmation, reported delivery; Gmail SMTP accepted it and the human later found it in Gmail Spam. No Primary Inbox claim. Automated/local SQL, hosted read-only and human evidence are distinct.
+This document describes the Supabase architecture, ownership model and configuration boundaries used by the application. It is setup and architecture guidance, not hosted-state evidence.
 
 ## Schema and ownership
 
@@ -15,60 +11,57 @@ auth.users → orders → order_items (product reference + historical snapshots)
                     → order_confirmation_jobs
 ```
 
-| Table | Purpose/security |
-|---|---|
-| profiles | Auth UUID PK, mutable defaults, own read/insert/update; Auth supplies account email |
-| products | Stable IDs/current integer NLE pricing/image/category/active metadata; active public reads, no browser writes |
-| carts | One authenticated owner's current intent |
-| cart_items | Unique cart/product, quantity 1–99, current prices; owner access |
-| orders | Durable LH-reference, owner, immutable checkout/fulfilment/money snapshots; owner reads only |
-| order_items | Historical names/quantities/unit prices; owner reads through order; no browser writes |
-| order_confirmation_jobs | Server-only durable status/attempts/leases/frozen sender/provider ID/safe error |
+| Table | Purpose and security |
+| --- | --- |
+| `profiles` | Auth UUID primary key, mutable customer defaults and own read/insert/update access. Auth supplies the account email. |
+| `products` | Stable IDs, current integer NLE pricing, image/category/active metadata. Active products are publicly readable; browser writes are not permitted. |
+| `carts` | The authenticated owner's current intent. |
+| `cart_items` | Unique cart/product pairs, quantity 1–99 and current prices, with owner-scoped access. |
+| `orders` | Durable LH reference, owner, immutable checkout/fulfilment/money snapshots and owner-only reads. |
+| `order_items` | Historical names, quantities and unit prices read through an owned order; no browser writes. |
+| `order_confirmation_jobs` | Server-only durable status, attempts, leases, sender/provider metadata and safe errors. |
 
-All seven tables have RLS. Profiles are mutable defaults; carts are current intent; orders are historical snapshots. Checkout email is independently snapshotted, not copied into profiles. Product/profile changes never rewrite orders. Product deletion can null a historical reference without deleting the snapshot; cart deletion does not delete orders. Auth deletion with retained orders is restricted pending retention policy.
+All commerce tables use Row Level Security. Profiles are mutable defaults, carts are current intent and orders are historical snapshots. Checkout email is snapshotted independently; later product or profile changes never rewrite an order. Product deletion may null a historical reference without deleting its snapshot, and cart deletion does not delete orders.
 
-Browser privileges forbid direct order/item writes, job access and ownership reassignment. Historical snapshot triggers also protect against unauthorized trusted edits.
+Browser privileges forbid direct order/item writes, job access and ownership reassignment. Snapshot-protection triggers also guard trusted updates.
 
-## Trusted transaction
+## Trusted checkout transaction
 
-place-order verifies JWT through Auth getUser and calls public.place_order with that identity. The fixed-empty-search-path SECURITY DEFINER RPC deliberately grants EXECUTE to authenticated, never anon; it independently derives auth.uid() and validates real identity.
+`place-order` verifies the caller's JWT with Auth `getUser` and calls `public.place_order` using that validated identity. The `SECURITY DEFINER` RPC uses a fixed empty search path and derives `auth.uid()` independently; it is executable by `authenticated`, never `anon`.
 
-It locks the owned cart/current active NLE products, validates quantities/bounded integer totals and derives names/prices. Submitted unit prices only detect stale quotes; user ownership, totals, fee/zone label and paid state are not browser authority.
+The transaction locks the owned cart and current active NLE products, validates bounded integer quantities and totals, and derives names and prices from trusted data. Submitted unit prices only detect stale quotes. Browser-supplied ownership, totals, zone labels, fee labels and payment status are not authoritative.
 
-Trusted provisional owner zones: zone-1=4000 / Goderich to Lumley;zone-2=5000 / Lumley to Congo Cross including Aberdeen;zone-3=6000 / Congo Cross to Central Freetown. Pickup=0 / Lumley, Freetown. Delivery requires supported Freetown details; orders snapshot zone/fee/address or pickup. Fees are product configuration, not researched courier rates.
+Configured delivery zones use integer NLE minor units: `zone-1` 4000, `zone-2` 5000 and `zone-3` 6000. Pickup is free at Lumley, Freetown. Delivery requires supported Freetown details; each order snapshots its zone, fee and address or pickup location. These are application configuration values, not researched courier rates.
 
-Owner advisory lock plus unique(user_id,checkout_request_id) protects durable idempotency. Order/items/job creation, total consistency and cart clearing commit in one transaction; failed conversion leaves no partial data. New orders initialize **status=placed, payment_status=awaiting_payment**. No real Orange Money/Afrimoney processing. Payer number is transient; only last4 persists, never PIN/OTP. Contact phone is a separate fulfilment snapshot.
+An owner advisory lock and a unique `(user_id, checkout_request_id)` index provide durable idempotency. Order, items, confirmation job, total consistency and cart clearing commit in one transaction; a failed conversion leaves no partial data. New orders start with `status=placed` and `payment_status=awaiting_payment`.
 
-## Resend confirmation
+Orange Money and Afrimoney are metadata only. There is no real processing or provider verification. The payer number is transient and only a masked last four digits persists; no PIN or OTP is collected.
 
-Resend is active; Mailgun/Brevo are not integrated. Sending is attempted after committed placement or owner-authorized order-email retry. Recipient/content comes only from persisted order snapshots. Email failure never deletes/rolls back the order.
+## Order confirmation email
 
-Service-only claim/finish RPCs use claim token, two-minute lease, one-minute retry delay, frozen sender and provider ID. Browsers cannot execute them. States: pending/processing/sent/failed; sent is provider acceptance, not delivery guarantee. Stable key lume-order-confirmation-v1-{order.id} reduces duplicates within the provider window. After 23 hours from first attempt, uncertain/failed jobs require manual reconciliation rather than resend beyond the 24-hour deduplication window. No external exactly-once promise or scheduled worker.
+Resend is the configured provider; no other email provider is integrated. Sending is attempted after committed placement or an explicitly authorized service-only retry. Recipient and content come from persisted order snapshots, and email failure never deletes or rolls back an order.
 
-Default sender **Lumé House <onboarding@resend.dev>** unless RESEND_FROM overrides it. Testing sender permits only the Resend account recipient; arbitrary recipients require a verified owned domain. See [Resend restrictions](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain). hello@lumehouse.sl is display-only. Verified sender/domain/deliverability remain future hardening.
+Service-only claim/finish operations use claim tokens, leases, retry delays, frozen sender configuration and provider idempotency keys. Browsers cannot execute them. Provider acceptance is not a delivery guarantee, and external exactly-once delivery is not promised. There is no scheduled worker or automatic retry; an unsent job remains durable until an authorized action.
+
+The default testing sender has recipient restrictions. Arbitrary recipients require a verified owned domain. A display-only contact address is not a verified sender identity.
 
 ## Configuration boundaries
 
-Browser-safe: VITE_SUPABASE_URL,VITE_SUPABASE_PUBLISHABLE_KEY,optional same-origin VITE_AUTH_REDIRECT_URL. Production: https://lume-house-delta.vercel.app.
+Browser-safe values:
 
-Google callback: https://wyvsbzcltrhnjeuijsva.supabase.co/auth/v1/callback. App callback: https://lume-house-delta.vercel.app/auth/callback. Production Site URL/origin/callback are configured; local development needs separately allowlisted URLs. Google secrets stay in private provider settings.
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_PUBLISHABLE_KEY`
+- Optional same-origin `VITE_AUTH_REDIRECT_URL`
 
-Server: RESEND_API_KEY,optional RESEND_FROM/ALLOWED_ORIGINS; built-in Supabase server credentials stay server-side. Never use private values in VITE/examples/Git. CORS default includes production and localhost/127.0.0.1 ports 5173/5174; overrides must preserve intended exact origins, never *. Gateway verify_jwt=false supports publishable configuration; explicit getUser/database identity checks remain mandatory.
+Server-only values include provider API keys and optional sender/origin overrides. Configure Auth callbacks and allowed origins in the relevant provider and environment settings. Local development requires separately allowlisted URLs.
 
-## Applied migration history
+Never place private values in `VITE_*` variables, examples, source, logs or version control. CORS allowlists use exact origins; see [CORS origin contract](../docs/cors-origin-contract.md).
 
-| Version | Purpose |
-|---|---|
-| 20261002000100 | Original commerce foundation preserved |
-| 20261002000200 | Lumé House profiles/NLE/ownership/historical reconciliation |
-| 20261002000300 | Immutable delivery-zone snapshots |
-| 20261002000400 | Atomic checkout/idempotency/durable email processing |
-| 20261003000500 | Reviewed product photography metadata |
-| 20261003000600 | Remaining reviewed photography metadata |
+## Migrations
 
-These are applied history, not replay instructions. Never reset hosted data, rewrite applied history or replay seed. seed.sql is a reproducible local reference, not an automatic production operation. Authorized hosted changes require inspection/reviewed forward changes; current catalogue updates never rewrite historical order items.
+Migrations are reviewed forward changes. Do not reset hosted data, rewrite applied history, replay seed data or apply an unexamined migration to resolve uncertainty. Hosted changes require inspection and explicit approval. Current catalogue updates never rewrite historical order items.
 
-**Known ledger drift (D4, deferred maintenance).** Production migration `20261023002900_order_delivery_country.sql` has its country-enforcement schema objects verified present in production but no complete ledger record, so the ledger is not a reliable inventory of what production contains. Never rerun that migration blindly, fabricate its history, reset migration state or repair the ledger automatically, and never enable unattended production migration deployment. Before any future migration, run a focused read-only equivalence check against the target; if reconciliation looks necessary, prepare a narrowly scoped plan and obtain explicit approval before modifying anything. See [`../AGENTS.md`](../AGENTS.md#owner-engineering-decisions).
+See [local Supabase setup](local/README.md) for the disposable development environment.
 
 ## Local validation
 
@@ -82,10 +75,8 @@ git diff --check
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File supabase/tests/run-local.ps1
 ```
 
-Baseline: 44 tests and 163 SQL PASS assertions/messages. Function typecheck uses installed SDK/Deno declarations, not native Deno execution. SQL runner uses disposable network-isolated postgres:14.1-alpine, rollback-only synthetic Auth identities and cleanup in finally. It checks migrations, repeated local seed, ownership denial, snapshots, repricing/zones, atomic conversion/idempotency and email leases. End checks ensure fixtures are gone. Never run supabase/tests against hosted data; no project credentials are used. Emulated SQL/Auth is distinct from genuine Google/JWT/PostgREST E2E.
+The SQL runner uses a disposable, network-isolated local database with synthetic identities and fixture cleanup. It checks migrations, ownership denial, snapshots, repricing, zones, atomic conversion, idempotency and email leases. Never run the local SQL tests against hosted data. Emulated SQL and Auth checks are distinct from genuine browser and provider end-to-end testing.
 
 ## Remaining work
 
-Testing-sender limitations, verified domain/deliverability, live payments, deferred unproven profile/autofill issue and broader authenticated cross-user runtime testing. Admin/product management, Storage, inventory, variants, order workflow and analytics are post-HNG. These are not evidenced submission blockers.
-
-A scheduled retry worker is **not** remaining work: the owner cancelled it on 2026-11-18 (D2 in [`../AGENTS.md`](../AGENTS.md#owner-engineering-decisions)). Do not add cron, a queue processor, scheduler credentials or triggers, and do not claim failed emails retry automatically. The durable job, its leases and its attempt limits stay in place and fail closed.
+Remaining hardening includes verified sender-domain configuration, broader authenticated runtime testing and review of unproven profile/autofill behavior. A scheduled email retry worker is not planned.
