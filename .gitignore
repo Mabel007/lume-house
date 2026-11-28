@@ -16,3 +16,57 @@ supabase/.branches/
 .vercel/
 .playwright-mcp/
 .qoder/
+
+# Private agent instructions and configuration
+/AGENTS.md
+/CLAUDE.md
+/GEMINI.md
+/.claude/
+/.opencode/
+/.cursor/
+/opencode.json
+/opencode.jsonc
+/.mcp.json
+/.cursorrules
+
+# Private internal documentation
+/docs/internal/
+/docs/private/
+
+# Approved legacy private documentation paths
+/docs/business-roles-mvp.md
+/docs/buy-now-integration.md
+/docs/s02-01-country-qa-matrix.md
+/docs/s02-05-currency-qa-reconciliation.md
+/docs/s02-05-currency-revised-d1-implementation.md
+/docs/S02-05-currency-slice-1-revised-plan.md
+/docs/s02-06-email-403-investigation-and-cron-retry.md
+/docs/s02-codex-remediation-batch-a.md
+/docs/s02-codex-remediation-complete.md
+/docs/s02-codex-remediation-final-status.md
+/docs/s02-complete-scope-closure-report.md
+/docs/S02-consolidated-execution-manifest-v2.1.md
+/docs/S02-consolidated-execution-manifest-v2.md
+/docs/S02-consolidated-execution-manifest.md
+/docs/s02-consolidated-execution-report-slices-0-2.md
+/docs/s02-consolidated-handoff.md
+/docs/s02-consolidated-remediation-report.md
+/docs/s02-consolidated-status-2026-11-03.md
+/docs/s02-final-verification-report.md
+/docs/S02-NEW-04-authentication-discovery-report.md
+/docs/s02-remediation-final-summary.md
+/docs/s02-retry-scheduler-auth.md
+/docs/s02-security-gate-final-verification.md
+/docs/s02-slice-2-security-review.md
+/docs/s02-slice-3-saved-addresses-implementation.md
+/docs/s02-slice3-security-correction-final-status.md
+/docs/s02-slices-0-5-implementation-report.md
+/docs/s02-slices03-consolidated-verification.md
+/docs/s03-production-release-record.md
+/docs/staging-release-b2-1-b2-7.md
+
+# Unpublished internal S04/S07 records
+/docs/s04-06-production-release-record.md
+/docs/s04-07-accessibility-acceptance-record.md
+/docs/s04-delivery-closure-and-s05-handoff.md
+/docs/s07-deferred-final-qa-register.md

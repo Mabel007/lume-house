@@ -1,65 +1,82 @@
-# B2.1-A direct-order database contract
+# Direct-order contract
 
-Baseline: `41974f2c468c3d6b81f5a8fb2912b825a67db50f`. Forward migration: `20261023002800_direct_order_contract.sql`.
+This document describes the database contract for a single-variant direct purchase. It is a functional contract for trusted backend integration; it does not add a browser flow, a deployed endpoint or a deployment by itself.
 
-This document records Slice A's database scope. Subsequent local Edge/frontend implementation and its remaining release gates are documented in [buy-now-integration.md](buy-now-integration.md). Nothing has been deployed.
-
-This slice adds SQL only. It does not add a frontend flow, an Edge endpoint or a deployment. Future direct purchases must use a dedicated endpoint, never a mode field sent to an older `place-order` handler.
+Direct purchases must use a dedicated, validated endpoint. They must never fall back to the older cart-oriented `place-order` handler with a mode flag.
 
 ## RPC
 
-`public.place_direct_variant_order(p_request_id uuid, p_variant_id text, p_quantity integer, p_expected_quote jsonb, p_checkout jsonb)` is executable by `authenticated`, not `PUBLIC`, `anon` or `service_role`. It validates `auth.uid()` against Auth users. No ownership parameter or table write grants are added. A future Edge endpoint must validate the JWT and call this RPC using the caller's identity, not service-role placement.
+`public.place_direct_variant_order(p_request_id uuid, p_variant_id text, p_quantity integer, p_expected_quote jsonb, p_checkout jsonb)` is executable by `authenticated` only. It is not available to `PUBLIC`, `anon` or `service_role`, and it validates `auth.uid()` against a real Auth user. No ownership parameter or direct table-write grant is added.
 
-For a new request, `p_expected_quote` is exactly one object with `product_id`, `variant_id`, `quantity`, `unit_price` matching the current trusted variant quote. IDs and quantity describe intent; submitted price only detects changes. Missing/extra/wrong fields cause `QUOTE_CHANGED`; non-object/null quote causes `INVALID_CHECKOUT`. Quantity is a PostgreSQL integer and must be 1–99; the future Edge adapter must reject fractional JSON quantities before invocation. PostgREST decoding is a later integration gate. Product identity is resolved from the variant.
+A future Edge endpoint must validate the caller's JWT and invoke the RPC with the caller's identity. It must not place the order with service-role authority or trust a browser-supplied user ID.
 
-`p_checkout` uses existing Bag fields: full_name, email, contact_phone, payment_phone, provider, fulfilment, zone_id, street, area, city, instructions. Phones must already be normalized to +232 and eight digits; SQL does not perform the existing Edge normalization. Unknown fields never supply authority. Known contact/delivery fields must be strings or null; required/null validation still applies.
+## Quote and checkout input
 
-Return shape remains `{id, reference, total, currency, status, payment_status}`. New orders use `checkout_source='direct'`; existing orders and unchanged Bag inserts default to `bag`. Source is constrained, non-null and immutable even for trusted updates. Original item snapshots provide the immutable direct variant/quantity binding without another draft/receipt table.
+For a new request, `p_expected_quote` must be exactly one object containing `product_id`, `variant_id`, `quantity` and `unit_price` values that match the current trusted variant quote.
 
-## Validation-parity matrix
+- IDs and quantity describe purchase intent.
+- The submitted price is used only to detect that the quote changed; it is never trusted as authoritative pricing.
+- Missing, extra or incorrect fields are a permanent quote conflict.
+- A non-object or null quote is an invalid checkout.
+- `quantity` is a PostgreSQL integer from 1 to 99. An Edge adapter must reject fractional JSON quantities before invocation.
+- Product identity is resolved from the variant; the browser cannot supply an independent product identity.
 
-| Rule | Existing variant Bag | Direct |
+`p_checkout` uses the existing checkout fields: `full_name`, `email`, `contact_phone`, `payment_phone`, `provider`, `fulfilment`, `zone_id`, `street`, `area`, `city` and `instructions`.
+
+- Phone values must already be normalized to `+232` with eight following digits; SQL does not perform the existing Edge normalization.
+- Unknown fields never supply authority.
+- Known contact and delivery fields must be strings or null, and existing required/null validation still applies.
+
+## Result and order source
+
+The RPC returns `{id, reference, total, currency, status, payment_status}`.
+
+Direct orders use `checkout_source='direct'`; ordinary cart orders retain `bag`. The source is constrained, non-null and immutable even for trusted updates. Original item snapshots provide the immutable direct variant/quantity binding without a separate draft or receipt table.
+
+## Validation parity
+
+| Rule | Cart checkout | Direct purchase |
 | --- | --- | --- |
-| Identity | auth.uid(), existing Auth user | Same |
-| Serialization | Owner advisory lock; cart and catalogue locks; stock lock | Same owner lock; product/variant share locks then stock update lock; no cart lock/access |
-| Idempotency | Global unique owner/request; accepted Bag replays before checkout validation | Same unique index; accepted direct replays before quote/checkout/current catalogue checks, with original variant/quantity |
-| Cross-source request reuse | Previously unspecified | Both Bag functions and direct reject `CHECKOUT_SOURCE_CONFLICT` (PT409) |
-| Changed direct variant/quantity | Not applicable | `CHECKOUT_SELECTION_CONFLICT` (PT409), including when original catalogue becomes unavailable |
-| Selection | All saved owned Bag lines, maximum 100 | Exactly one supplied variant, quantity 1–99 |
-| Active/currency/pricing | Active product and variant, NLE, current variant price | Same; quote mismatch is `QUOTE_CHANGED` (PT409), not Bag `CART_CHANGED` |
-| Checkout | Bounded name/email, email pattern, normalized phones, provider/fulfilment enum | Same, plus explicit JSON scalar-type checks for known fields |
-| Delivery | Freetown case-insensitive, canonical snapshot; required bounded street/area; instructions ≤500 | Same |
-| Fees | zone-1 4000, zone-2 5000, zone-3 6000 minor units; trusted labels | Same, no submitted fee/label authority |
-| Pickup | Zero fee, Lumley/Freetown snapshot, delivery fields omitted | Same |
-| Arithmetic | bigint subtotal, signed-integer total bound | Same |
-| Inventory | Tracked stock locked and checked; allocation/ledger transaction; untracked supported | Same; no reservation at draft/click |
-| Persistence | Order/items/job/stock and Bag consumption atomic | Order/one item/job/stock atomic; no cart creation, promotion, read or mutation |
-| History/payment | Immutable product/options/prices/fulfilment; placed/awaiting_payment; payer last4 | Same |
-| Email | Durable job, later service-only delivery | Same job; this SQL slice sends no email |
-| Profile | Defaults independent, no profile save | No profile mutation |
+| Identity | `auth.uid()` with an existing Auth user | Same |
+| Serialization | Owner advisory lock, cart and catalogue locks, stock lock | Same owner lock; product/variant share locks, then stock-update lock; no cart access |
+| Idempotency | Unique owner/request index; accepted cart replays before validation | Same unique index; accepted direct replays before quote, checkout and catalogue checks |
+| Cross-source request reuse | Reserved for cart source | Both sources reject reuse with a permanent source conflict |
+| Changed direct selection | Not applicable | Changed variant or quantity is a permanent selection conflict, including when the original catalogue becomes unavailable |
+| Selection | All owned cart lines, maximum 100 | Exactly one supplied variant, quantity 1–99 |
+| Active/currency/pricing | Active product and variant, NLE, current variant price | Same; quote mismatch is a permanent quote conflict rather than a cart change |
+| Checkout | Bounded names/email, email pattern, normalized phones, provider/fulfilment enums | Same, plus explicit JSON scalar-type checks for known fields |
+| Delivery | Case-insensitive Freetown, canonical snapshot, bounded street/area, instructions at most 500 characters | Same |
+| Fees | Configured NLE minor-unit zone fees with trusted labels | Same; submitted fees and labels have no authority |
+| Pickup | Zero fee with a Lumley/Freetown snapshot and omitted delivery fields | Same |
+| Arithmetic | Big-integer subtotal with a signed-integer total bound | Same |
+| Inventory | Tracked stock locked and checked; allocation/ledger transaction; untracked stock supported | Same; no reservation at draft or click time |
+| Persistence | Order, items, job, stock and cart consumption are atomic | Order, one item, job and stock are atomic; no cart creation, promotion, read or mutation |
+| History/payment | Immutable product/options/prices/fulfilment snapshots; placed/awaiting_payment; masked payer last4 | Same |
+| Email | Durable job with later service-only delivery | Same job; the database contract sends no email |
+| Profile | Defaults are independent and are not silently saved | No profile mutation |
 
-New direct errors use stable SQL exception messages. PT409 marks permanent source/selection/quote conflicts, avoiding transaction-retry semantics. Other validation/availability errors retain the existing checkout messages. A future Edge adapter must explicitly map them; no adapter is included here.
-
-The subsequent local Edge slice now maps source conflicts explicitly. An older hosted handler may still return generic unavailability until separately deployed. The SQL guard prevents wrong-source success or Bag conversion; a generic error never permits minting a replacement request ID during uncertainty.
+Permanent source, selection and quote conflicts use stable error identifiers so an adapter can distinguish them from retryable validation or availability errors. A generic error must never permit minting a replacement request ID during uncertainty.
 
 ## Retry and uncertainty
 
-Same owner/request/same variant/quantity returns the existing order without rechecking today's stock, price or checkout details. Invalid identity/selection parameter shapes are rejected first. Retrying with another mode or selection conflicts. Existing Bag same-mode retries still accept empty quote/checkout as before.
+The same owner, request ID, variant and quantity return the existing order without rechecking today's stock, price or checkout details. Invalid identity or selection parameter shapes are rejected first. Retrying with another source or selection conflicts with the accepted request.
 
-An ordinary lookup returning no row does not prove an earlier request failed: an uncommitted transaction can later commit. Preserve and retry the same request ID. Different IDs are distinct purchases; SQL does not deduplicate independently generated IDs across tabs. A future client must retain source/selection and pending-owner context and must not call Bag `finishCheckout(true)` for direct success.
+An ordinary lookup returning no row does not prove an earlier request failed: an uncommitted transaction can still commit. Clients must preserve and retry the same request ID. Different IDs are distinct purchases. A direct client must retain source, selection and pending-owner context and must not call cart checkout completion for direct success.
 
 ## Permissions and compatibility
 
-No existing RLS policy or table-write privilege changes. SECURITY DEFINER is necessary for the validated transaction and uses fixed empty search_path and qualified table references. Source protection is a trigger, not an editable browser field. Only trusted database code can insert order source metadata.
+`SECURITY DEFINER` is required for the validated transaction and uses a fixed empty search path with qualified table references. Source protection is enforced by a trigger, not an editable browser field. Only trusted database code can insert order-source metadata.
 
-The two Bag function bodies are copied from their latest baseline definitions with only the source guard added in the accepted-order branch. Direct validation/persistence deliberately follows the latest variant checkout body rather than broadly refactoring production Bag SQL in this slice. Tests cover parity; maintain this matrix when future checkout rules change.
+Existing RLS policies and table-write privileges are unchanged. Tests should cover cart invariance, ownership, repricing, zone fees, snapshots, source conflicts, idempotency and atomicity whenever checkout rules change.
 
-Safe future rollout: reviewed migration, dedicated new Edge endpoint, then separately approved UI. No direct request may fall back to `place-order`. Keep source guards and recovery support during UI rollback; do not remove metadata or accepted orders. Applying this migration exposes an authenticated validated RPC, matching the existing RPC privilege model, even before an Edge endpoint exists.
+## Integration requirements
 
-## Local tests
+A safe rollout order is: reviewed migration, dedicated Edge endpoint, then separately approved UI. Applying the migration exposes an authenticated validated RPC, matching the existing RPC privilege model, even before an Edge endpoint exists. Keep source guards and recovery support during any UI rollback; do not remove order metadata or accepted orders.
 
-Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File supabase/tests/run-local.ps1`. The existing disposable `postgres:14.1-alpine` container has no network and no hosted credentials. New rollback-only suites cover populated history preservation, direct placement, Bag invariance, validations, privileges, snapshots and rollback. Existing checkout/variant/inventory suites run again after 02800. Coordinated real PostgreSQL sessions in a disposable cloned database cover final-stock races, identical retries, cross-source races and in-flight no-row recovery. No concurrency fixture survives clone deletion.
+The SQL tests use the repository's disposable local harness:
 
-For targeted iteration, add `-DirectOrderOnly`. It builds the original local 00100–00900 prerequisites, applies/tests 02800, reruns checkout regressions and runs the direct concurrency clone. The default command retains all existing suites through 02700 and the final fixture-cleanliness assertion, as well as the new tests.
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File supabase/tests/run-local.ps1
+```
 
-Not established here: hosted migration/function parity, live JWT/PostgREST behavior, Google continuation/guest-merge suppression, frontend retry state or external email delivery. Those remain later gates. SQL decimal JSON coercion at the PostgREST wire boundary requires later integration tests; SQL tests can prove typed-signature rejection only.
+Hosted migration parity, live JWT/PostgREST behavior, client retry state and external email delivery remain separate integration gates. SQL decimal coercion at the PostgREST wire boundary also requires later integration testing.
