@@ -38,11 +38,11 @@ test('fragment capture rejects query tokens, removes browser history and keeps n
 
 test('I3 bootstrap capture scrubs Router variants, discards restricted capabilities and rejects ambiguous paths',()=>{
  try{
-  for(const origin of ['https://admin.lume.najbuilds.com','http://localhost:5173','https://lume.najbuilds.com','https://lume-house-delta.vercel.app','https://evil.example']){
+  for(const origin of ['https://admin.lume.najbuilds.com','https://admin.staging.lume.najbuilds.com','http://localhost:5173','https://lume.najbuilds.com','https://staging.lume.najbuilds.com','https://lume-house-delta.vercel.app','https://evil.example']){
    for(const path of ['/invitation','/invitation/','/INVITATION','/%69nvitation','/InViTaTiOn/','/invitati%6Fn']){
     dom.reconfigure({url:origin+path+`#invite=${id}.${raw}`});
     const captured=linkModule.captureInvitationLink();
-    assert.equal(Boolean(captured),origin.includes('admin.lume.')||origin.includes('localhost'));
+    assert.equal(Boolean(captured),origin.includes('admin.lume.')||origin.includes('admin.staging.lume.')||origin.includes('localhost'));
     assert.equal(window.location.href,origin+'/invitation');
     assert.equal(window.localStorage.length,0);assert.equal(window.sessionStorage.length,0);
    }
@@ -66,10 +66,12 @@ test('I3 actual bootstrap precedes Router/Auth and gated invitation branches mak
    ['https://admin.lume.najbuilds.com','/invitation/'],['http://localhost:5173','/%69nvitation'],
    ['https://admin.lume.najbuilds.com','/INVITATION'],['http://localhost:5173','/invitation'],
    ['https://lume.najbuilds.com','/INVITATION'],['https://lume-house-delta.vercel.app','/%69nvitation'],
+   ['https://admin.staging.lume.najbuilds.com','/invitation/'],['https://staging.lume.najbuilds.com','/%69nvitation'],
+   ['https://admin.staging.lume.najbuilds.com','/INVITATION'],['https://staging.lume.najbuilds.com','/invitation'],
    ['https://evil.example','/invitation/'],['http://localhost:5173','/%2569nvitation'],
    ['https://admin.lume.najbuilds.com','/invitation/%E0%A4%A'],
   ]){
-   const activity=[];const allowed=(origin.includes('admin.lume.')||origin.includes('localhost'))&&['/invitation','/invitation/','/INVITATION','/%69nvitation'].includes(path);
+   const activity=[];const allowed=(origin.includes('admin.lume.')||origin.includes('admin.staging.lume.')||origin.includes('localhost'))&&['/invitation','/invitation/','/INVITATION','/%69nvitation'].includes(path);
    dom.reconfigure({url:origin+path+`#invite=${id}.${raw}`});
    globalThis.__invitationClient={auth:{onAuthStateChange(){activity.push('subscribe');return{data:{subscription:{unsubscribe(){activity.push('unsubscribe');}}}};},async getSession(){activity.push('session');return{data:{session:auth().session},error:null};}},rpc(name,args){activity.push(name);assert.equal(name,'recipient_invitation_v1');assert.equal(args.p_accept,false);return{setHeader:async()=>ok(pending)};}};
    const bootstrapServer=await createServer({root:process.cwd(),configFile:false,envDir:false,server:{middlewareMode:true},plugins:[{name:'bootstrap-synthetic-client',enforce:'pre',load(p){if(p.replaceAll('\\','/').endsWith('/src/lib/supabase/client.ts'))return 'export function getSupabaseClient(){return globalThis.__invitationClient;}';}}]});

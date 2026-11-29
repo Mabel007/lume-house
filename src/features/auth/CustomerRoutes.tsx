@@ -7,10 +7,10 @@ import { useEffect } from 'react';
 import { consumeAdminAuthIntent } from './adminAuthIntent';
 import { consumeCustomerAuthReturn, hasCustomerAuthReturn } from './customerAuthIntent';
 import { directCheckoutPath } from '../checkout/directIntent';
-import { browserSurfacePolicy, usesAdminAuthSurface } from '../../config/hostSurface';
+import { browserSurfacePolicy, usesAdminAuthSurface, usesAdminDefaultSurface } from '../../config/hostSurface';
 export function AuthCallback() {
  const {session,loading}=useAuth();const navigate=useNavigate();
- const policy=browserSurfacePolicy();const adminDefault=policy.surface==='admin';const adminSurface=usesAdminAuthSurface(policy);
+ const policy=browserSurfacePolicy();const adminDefault=usesAdminDefaultSurface(policy);const adminSurface=usesAdminAuthSurface(policy);
  useEffect(()=>{
   if(loading||!session)return;
   try{

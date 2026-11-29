@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { Navigate, Outlet, useLocation, useMatch } from "react-router-dom";
-import { browserSurfacePolicy, trustedAdminHref, trustedStorefrontHref } from "../config/hostSurface";
+import { browserSurfacePolicy, trustedAdminHref, trustedStorefrontHref, usesDedicatedAdminRoutingSurface } from "../config/hostSurface";
 import { adminReturnPath } from "../features/auth/adminAuthIntent";
 import { captureInvitationLink, clearInitialInvitationLink, INVITATION_PATH, isInvitationRoute } from "../features/invitations/invitationLink";
 
@@ -51,7 +51,7 @@ export function SurfaceRouteGate() {
     );
   }
 
-  if (policy.surface === "admin") {
+  if (usesDedicatedAdminRoutingSurface(policy)) {
     if (path === "/") return <Navigate to="/admin" replace />;
     if (adminRoute || callbackRoute || invitationRoute) return <Outlet />;
     return (
@@ -81,8 +81,9 @@ export function SurfaceRouteGate() {
     );
   }
 
-  // The admin branch already allows its own host; local development shares an
-  // origin between both surfaces and is the only other approved invitation host.
+  // The admin branch already allows its own host; staging admin is equivalent.
+  // Local development shares an origin between both surfaces and remains the
+  // only other approved invitation host.
   if (invitationRoute && !policy.allowAdmin) {
     const href = trustedAdminHref(policy, INVITATION_PATH);
     return (

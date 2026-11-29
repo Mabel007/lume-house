@@ -5,7 +5,7 @@ import {JSDOM} from 'jsdom';
 import {existsSync,readFileSync} from 'node:fs';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createServer} from './helpers/vite.mjs';
-import {MemoryRouter,Routes,Route} from 'react-router-dom';
+import {MemoryRouter,Routes,Route,useLocation} from 'react-router-dom';
 
 const dom=new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>',{url:'http://localhost/'});
 for(const name of ['window','document','HTMLElement'])Object.defineProperty(globalThis,name,{configurable:true,value:dom.window[name]});
@@ -50,6 +50,13 @@ function authValue(session,signIn=async()=>{}){
 function robotsMeta(){
  return dom.window.document.head.querySelector('meta[data-lume-surface-robots="true"]')?.getAttribute('content')??null;
 }
+function LocationProbe(){
+  const {pathname}=useLocation();
+  return React.createElement('span',{id:'surface-location-probe','data-pathname':pathname});
+}
+function routeMarker(label){
+  return React.createElement(React.Fragment,null,label,React.createElement(LocationProbe));
+}
 function surfaceTree(element){
  return React.createElement(React.Fragment,null,React.createElement(modules.metadata.SurfaceMetadata),element);
 }
@@ -57,11 +64,13 @@ function gateRoutes(){
  const Gate=modules.gate.SurfaceRouteGate;
  return surfaceTree(React.createElement(Routes,null,
   React.createElement(Route,{element:React.createElement(Gate)},
-   React.createElement(Route,{path:'/',element:'Customer Storefront'}),
-   React.createElement(Route,{path:'/admin/*',element:'Authorized Owner workspace'}),
-   React.createElement(Route,{path:'/invitation',element:'Invitation acceptance surface'}),
-   React.createElement(Route,{path:'/auth/callback',element:'Callback surface'}),
-   React.createElement(Route,{path:'*',element:'Customer 404'})
+   React.createElement(Route,{path:'/',element:routeMarker('Customer Storefront')}),
+    React.createElement(Route,{path:'/account',element:routeMarker('Customer Account')}),
+    React.createElement(Route,{path:'/products/:id',element:routeMarker('Customer Product')}),
+   React.createElement(Route,{path:'/admin/*',element:routeMarker('Authorized Owner workspace')}),
+   React.createElement(Route,{path:'/invitation',element:routeMarker('Invitation acceptance surface')}),
+   React.createElement(Route,{path:'/auth/callback',element:routeMarker('Callback surface')}),
+   React.createElement(Route,{path:'*',element:routeMarker('Customer 404')})
   )
  ));
 }
@@ -71,6 +80,8 @@ test('hostname policy is explicit for production, local, preview and unknown hos
  const expected=[
   ['lume.najbuilds.com','storefront',true,false,false,false],
   ['admin.lume.najbuilds.com','admin',false,true,true,true],
+  ['staging.lume.najbuilds.com','staging-storefront',true,false,true,false],
+  ['admin.staging.lume.najbuilds.com','staging-admin',false,true,true,true],
   ['localhost:5173','local',true,true,false,true],
   ['127.0.0.1','local',true,true,false,true],
   ['lume-house-git-abc123.vercel.app','preview',true,false,true,false],
@@ -89,6 +100,22 @@ test('hostname policy is explicit for production, local, preview and unknown hos
  assert.equal(surface.trustedAdminHref(surface.getSurfacePolicy(surface.STOREFRONT_HOST)),'https://admin.lume.najbuilds.com/admin');
  assert.equal(surface.trustedAdminHref(surface.getSurfacePolicy(surface.ADMIN_HOST),'/admin/orders'),'/admin/orders');
  assert.equal(surface.trustedAdminHref(surface.getSurfacePolicy('evil.example')),null);
+
+ const stagingStorefront=surface.getSurfacePolicy(surface.STAGING_STOREFRONT_HOST);
+ const stagingAdmin=surface.getSurfacePolicy(surface.STAGING_ADMIN_HOST);
+ assert.equal(surface.normalizeHostname('ADMIN.STAGING.LUME.NAJBUILDS.COM:443'),surface.STAGING_ADMIN_HOST);
+ assert.equal(surface.trustedStorefrontHref(stagingAdmin),'https://staging.lume.najbuilds.com/');
+ assert.equal(surface.trustedStorefrontHref(stagingAdmin,'/account'),'https://staging.lume.najbuilds.com/account');
+ assert.equal(surface.trustedStorefrontHref(stagingStorefront),'/');
+ assert.equal(surface.trustedAdminHref(stagingStorefront),'https://admin.staging.lume.najbuilds.com/admin');
+ assert.equal(surface.trustedAdminHref(stagingStorefront,'/admin/orders'),'https://admin.staging.lume.najbuilds.com/admin/orders');
+ assert.equal(surface.trustedAdminHref(stagingAdmin,'/admin/orders'),'/admin/orders');
+ assert.equal(surface.trustedAdminHref(stagingStorefront,'//evil.example'),'https://admin.staging.lume.najbuilds.com/');
+ // Cross-environment destinations stay isolated in both directions.
+ assert.doesNotMatch(surface.trustedAdminHref(stagingStorefront)??'',/^https:\/\/admin\.lume\.najbuilds\.com/);
+ assert.doesNotMatch(surface.trustedStorefrontHref(stagingAdmin),/^https:\/\/lume\.najbuilds\.com/);
+ assert.doesNotMatch(surface.trustedAdminHref(surface.getSurfacePolicy(surface.STOREFRONT_HOST))??'',/staging/);
+ assert.doesNotMatch(surface.trustedStorefrontHref(surface.getSurfacePolicy(surface.ADMIN_HOST)),/staging/);
 });
 
 test('callback construction keeps the initiating origin and rejects open redirects',()=>{
@@ -97,6 +124,13 @@ test('callback construction keeps the initiating origin and rejects open redirec
  assert.throws(()=>authRedirect('https://lume.najbuilds.com','https://evil.example/auth/callback','storefront'),/Invalid sign-in redirect configuration/);
  assert.equal(authRedirect('https://admin.lume.najbuilds.com','https://lume.najbuilds.com/auth/callback','admin'),'https://admin.lume.najbuilds.com/auth/callback');
  assert.equal(authRedirect('https://preview.vercel.app','https://lume.najbuilds.com/auth/callback','preview'),'https://preview.vercel.app/auth/callback');
+ assert.equal(authRedirect('https://staging.lume.najbuilds.com','https://staging.lume.najbuilds.com/auth/callback?next=1','staging-storefront'),'https://staging.lume.najbuilds.com/auth/callback?next=1');
+ assert.equal(authRedirect('https://staging.lume.najbuilds.com','https://lume.najbuilds.com/auth/callback','staging-storefront'),'https://staging.lume.najbuilds.com/auth/callback');
+ assert.equal(authRedirect('https://admin.staging.lume.najbuilds.com','https://admin.staging.lume.najbuilds.com/auth/callback','staging-admin'),'https://admin.staging.lume.najbuilds.com/auth/callback');
+ assert.equal(authRedirect('https://admin.staging.lume.najbuilds.com','https://admin.lume.najbuilds.com/auth/callback','staging-admin'),'https://admin.staging.lume.najbuilds.com/auth/callback');
+ assert.equal(authRedirect('https://admin.staging.lume.najbuilds.com','https://lume.najbuilds.com/auth/callback','staging-admin'),'https://admin.staging.lume.najbuilds.com/auth/callback');
+ assert.equal(authRedirect('https://admin.staging.lume.najbuilds.com','https://evil.example/auth/callback','staging-admin'),'https://admin.staging.lume.najbuilds.com/auth/callback');
+ assert.throws(()=>authRedirect('http://localhost:5173','https://lume.najbuilds.com/auth/callback','local'),/Invalid sign-in redirect configuration/);
  const {adminReturnPath}=modules.adminIntent;
  assert.equal(adminReturnPath('/admin/orders?status=placed#history'),'/admin/orders?status=placed');
  for(const value of ['https://evil.example/admin','//evil.example/admin','/account','/administrator'])assert.equal(adminReturnPath(value),null);
@@ -195,6 +229,25 @@ test('administrative page uses trusted cross-origin storefront links and preserv
  assert.equal(target,'/admin/orders?status=placed');
 });
 
+test('staging administrative page links only to the staging storefront and preserves deep-link sign-in',async()=>{
+ setHost('https://admin.staging.lume.najbuilds.com/admin/orders?status=placed');
+ let target;
+ globalThis.__authRouteClient={rpc(){assert.fail('Guest must not call privileged RPC');}};
+ const {AuthContext}=modules.authContext;
+ const value=authValue(null,path=>{target=path;});
+ await mount(React.createElement(AuthContext.Provider,{value},React.createElement(modules.adminPage.AdminPage)),'/admin/orders?status=placed');
+ const hrefs=Array.from(host.querySelectorAll('a')).map(anchor=>anchor.getAttribute('href'));
+ assert.ok(hrefs.includes('https://staging.lume.najbuilds.com/'));
+ assert.ok(hrefs.includes('https://staging.lume.najbuilds.com/account'));
+ assert.equal(hrefs.includes('/account'),false);
+ assert.equal(hrefs.includes('https://lume.najbuilds.com/'),false);
+ assert.equal(hrefs.includes('https://lume.najbuilds.com/account'),false);
+ const button=Array.from(host.querySelectorAll('button')).find(node=>node.textContent==='Sign in to administration');
+ assert.ok(button);
+ await act(async()=>button.click());
+ assert.equal(target,'/admin/orders?status=placed');
+});
+
 test('admin callback defaults to admin and consumes admin intent only on admin-capable surfaces',async()=>{
  setHost('https://admin.lume.najbuilds.com/auth/callback');
  const {AuthCallback}=modules.customerRoutes;
@@ -240,6 +293,41 @@ test('storefront callback neither consumes admin intent nor navigates to an admi
  assert.equal(modules.adminIntent.consumeAdminAuthIntent(dom.window.sessionStorage),'/admin/orders');
 });
 
+test('staging admin callback defaults to admin and consumes only validated staging intent',async()=>{
+ setHost('https://admin.staging.lume.najbuilds.com/auth/callback');
+ const {AuthCallback}=modules.customerRoutes;
+ const {AuthContext}=modules.authContext;
+ const routes=React.createElement(Routes,null,
+  React.createElement(Route,{path:'/auth/callback',element:React.createElement(AuthCallback)}),
+  React.createElement(Route,{path:'/admin',element:'Admin destination'}),
+  React.createElement(Route,{path:'/admin/orders',element:'Preserved admin destination'})
+ );
+ const value=authValue({user:{id:'fixture'}});
+ await mount(React.createElement(AuthContext.Provider,{value},routes),'/auth/callback');
+ assert.match(host.textContent,/Admin destination/);
+ if(root)await act(async()=>root.unmount());
+ modules.adminIntent.setAdminAuthIntent(dom.window.sessionStorage,'/admin/orders?status=placed#history');
+ await mount(React.createElement(AuthContext.Provider,{value},routes),'/auth/callback');
+ assert.match(host.textContent,/Preserved admin destination/);
+ assert.equal(modules.adminIntent.consumeAdminAuthIntent(dom.window.sessionStorage),null);
+});
+
+test('staging storefront callback neither consumes admin intent nor navigates to admin',async()=>{
+ setHost('https://staging.lume.najbuilds.com/auth/callback');
+ modules.adminIntent.setAdminAuthIntent(dom.window.sessionStorage,'/admin/orders');
+ const {AuthCallback}=modules.customerRoutes;
+ const {AuthContext}=modules.authContext;
+ const routes=React.createElement(Routes,null,
+  React.createElement(Route,{path:'/auth/callback',element:React.createElement(AuthCallback)}),
+  React.createElement(Route,{path:'/admin/orders',element:'Unexpected admin destination'})
+ );
+ const value=authValue({user:{id:'customer'}});
+ await mount(React.createElement(AuthContext.Provider,{value},routes),'/auth/callback');
+ assert.match(host.textContent,/Customer Account/);
+ assert.doesNotMatch(host.textContent,/Unexpected admin destination/);
+ assert.equal(modules.adminIntent.consumeAdminAuthIntent(dom.window.sessionStorage),'/admin/orders');
+});
+
 async function mountGate(pathname){
  if(root)await act(async()=>root.unmount());
  root=createRoot(host);
@@ -249,6 +337,81 @@ function denied(){return /Administration is not available here/.test(host.textCo
 function adminRendered(){return /Authorized Owner workspace/.test(host.textContent??'');}
 function unavailable(){return /not configured for Lumé House/.test(host.textContent??'');}
 function invitationRendered(){return /Invitation acceptance surface/.test(host.textContent??'');}
+
+test('staging storefront serves customer routes, denies admin and links only to staging admin',async()=>{
+ setHost('https://staging.lume.najbuilds.com/shop');
+ await mountGate('/');
+ assert.match(host.textContent,/Customer Storefront/);
+ assert.equal(robotsMeta(),'noindex,nofollow');
+ for(const path of ['/admin','/admin/orders?status=placed&access_token=secret#token=bad','/ADMIN/orders','/%61dmin/orders']){
+  setHost('https://staging.lume.najbuilds.com'+path);
+  await mountGate(path);
+  assert.equal(denied(),true,path);
+  assert.equal(adminRendered(),false,path);
+  const href=host.querySelector('a.button')?.getAttribute('href')??'';
+  assert.match(href,/^https:\/\/admin\.staging\.lume\.najbuilds\.com\/admin/);
+  assert.doesNotMatch(href,/^https:\/\/admin\.lume\.najbuilds\.com/);
+  assert.doesNotMatch(href,/access_token|token=bad|#/);
+  assert.equal(robotsMeta(),'noindex,nofollow');
+ }
+});
+
+test('staging admin mirrors administrative routing with staging-only storefront links',async()=>{
+ setHost('https://admin.staging.lume.najbuilds.com/');
+ await mountGate('/');
+ assert.equal(adminRendered(),true);
+ assert.equal(robotsMeta(),'noindex,nofollow');
+ for(const path of ['/admin','/admin/orders?status=placed','/ADMIN/orders','/%61dmin/orders']){
+  setHost('https://admin.staging.lume.najbuilds.com'+path);
+  await mountGate(path);
+  assert.equal(adminRendered(),true,path);
+  assert.equal(denied(),false,path);
+  assert.equal(robotsMeta(),'noindex,nofollow');
+ }
+ setHost('https://admin.staging.lume.najbuilds.com/account');
+ await mountGate('/account');
+ assert.match(host.textContent,/administration only/);
+ const href=host.querySelector('a.button')?.getAttribute('href')??'';
+ assert.equal(href,'https://staging.lume.najbuilds.com/');
+ assert.doesNotMatch(href,/^https:\/\/lume\.najbuilds\.com/);
+});
+
+test('production and staging cross-environment redirect destinations never leak',async()=>{
+ setHost('https://lume.najbuilds.com/admin/orders?status=placed');
+ await mountGate('/admin/orders?status=placed');
+ assert.equal(host.querySelector('a.button')?.getAttribute('href'),'https://admin.lume.najbuilds.com/admin/orders?status=placed');
+ assert.doesNotMatch(host.querySelector('a.button')?.getAttribute('href')??'',/staging/);
+ setHost('https://admin.lume.najbuilds.com/account');
+ await mountGate('/account');
+ assert.equal(host.querySelector('a.button')?.getAttribute('href'),'https://lume.najbuilds.com/');
+ assert.doesNotMatch(host.querySelector('a.button')?.getAttribute('href')??'',/staging/);
+ setHost('https://staging.lume.najbuilds.com/admin/orders?status=placed');
+ await mountGate('/admin/orders?status=placed');
+ assert.equal(host.querySelector('a.button')?.getAttribute('href'),'https://admin.staging.lume.najbuilds.com/admin/orders?status=placed');
+ assert.doesNotMatch(host.querySelector('a.button')?.getAttribute('href')??'',/^https:\/\/admin\.lume\.najbuilds\.com/);
+ setHost('https://admin.staging.lume.najbuilds.com/account');
+ await mountGate('/account');
+ assert.equal(host.querySelector('a.button')?.getAttribute('href'),'https://staging.lume.najbuilds.com/');
+ assert.doesNotMatch(host.querySelector('a.button')?.getAttribute('href')??'',/^https:\/\/lume\.najbuilds\.com/);
+});
+
+test('staging invitation routes allow staging admin only and scrub restricted-host fragments',async()=>{
+ const fragment='#invite=92000000-0000-4000-8000-000000000001.'+'a'.repeat(64);
+ setHost('https://admin.staging.lume.najbuilds.com/invitation'+fragment);
+ await mountGate('/invitation'+fragment);
+ assert.equal(invitationRendered(),true);
+ assert.equal(robotsMeta(),'noindex,nofollow');
+ for(const path of ['/invitation','/INVITATION','/%69nvitation','/invitati%6Fn']){
+  setHost('https://staging.lume.najbuilds.com'+path+fragment);
+  await mountGate(path+fragment);
+  assert.equal(invitationRendered(),false,path);
+  assert.match(host.textContent,/Invitations are not available here/);
+  assert.equal(dom.window.location.hash,'');
+  assert.equal(host.querySelector('a.button')?.getAttribute('href'),'https://admin.staging.lume.najbuilds.com/invitation');
+  assert.doesNotMatch(host.querySelector('a.button')?.getAttribute('href')??'',/^https:\/\/admin\.lume\.najbuilds\.com\/invitation/);
+  assert.equal(robotsMeta(),'noindex,nofollow');
+ }
+});
 
 test('invitation route stays inside the surface gate and honors admin/local host policy',async()=>{
  setHost('https://admin.lume.najbuilds.com/invitation');
@@ -284,18 +447,18 @@ test('invitation route stays inside the surface gate and honors admin/local host
 
 test('I3 invitation gate matches Router case, encoding and trailing slash semantics',async()=>{
  for(const path of ['/invitation','/invitation/','/INVITATION','/InViTaTiOn/','/%69nvitation','/invitati%6fn','/%49NVITATION/']){
-  for(const origin of ['https://admin.lume.najbuilds.com','http://localhost:5173','https://lume.najbuilds.com','https://lume-house-delta.vercel.app','https://evil.example']){
+  for(const origin of ['https://admin.lume.najbuilds.com','https://admin.staging.lume.najbuilds.com','http://localhost:5173','https://lume.najbuilds.com','https://staging.lume.najbuilds.com','https://lume-house-delta.vercel.app','https://evil.example']){
    const fragment='#invite=92000000-0000-4000-8000-000000000001.'+'a'.repeat(64);
    setHost(origin+path+fragment);
    // Mount with the fragment after modules have loaded: this models SPA entry
    // without relying on the initial main.tsx capture side effect.
    await mountGate(path+fragment);
-   const allowed=origin.includes('admin.lume.')||origin.includes('localhost');
+   const allowed=origin.includes('admin.lume.')||origin.includes('admin.staging.lume.')||origin.includes('localhost');
    assert.equal(invitationRendered(),allowed,`${origin}${path}`);
    if(!allowed){
     assert.equal(dom.window.location.hash,'');
     assert.match(host.textContent,origin.includes('evil.example')?/not configured/:/Invitations are not available here/);
-    assert.equal(host.querySelector('a.button')?.getAttribute('href')??null,origin==='https://lume.najbuilds.com'?'https://admin.lume.najbuilds.com/invitation':null);
+    assert.equal(host.querySelector('a.button')?.getAttribute('href')??null,origin==='https://lume.najbuilds.com'?'https://admin.lume.najbuilds.com/invitation':origin==='https://staging.lume.najbuilds.com'?'https://admin.staging.lume.najbuilds.com/invitation':null);
    }
   }
  }
@@ -320,6 +483,15 @@ test('F01 gate blocks administrative route bypasses across case, encoding and ma
   assert.equal(adminRendered(),false,`storefront should not render admin ${path}`);
   assert.match(host.querySelector('a.button')?.getAttribute('href')??'',/^https:\/\/admin\.lume\.najbuilds\.com\/admin/);
  }
+ for(const path of storefrontBlocked){
+  setHost('https://staging.lume.najbuilds.com'+path);
+  await mountGate(path);
+  assert.equal(denied(),true,`staging storefront should deny ${path}`);
+  assert.equal(adminRendered(),false,`staging storefront should not render admin ${path}`);
+  const href=host.querySelector('a.button')?.getAttribute('href')??'';
+  assert.match(href,/^https:\/\/admin\.staging\.lume\.najbuilds\.com\/admin/);
+  assert.doesNotMatch(href,/^https:\/\/admin\.lume\.najbuilds\.com/);
+ }
  for(const hostName of ['https://lume-house-delta.vercel.app','https://evil.example']){
   for(const path of ['/ADMIN/orders','/%61dmin/orders']){
    setHost(hostName+path);await mountGate(path);
@@ -327,11 +499,13 @@ test('F01 gate blocks administrative route bypasses across case, encoding and ma
    assert.equal(adminRendered(),false,`should not render admin ${path} on ${hostName}`);
   }
  }
- for(const path of ['/admin','/admin/orders','/ADMIN/orders','/%61dmin/orders']){
-  setHost('https://admin.lume.najbuilds.com'+path);
-  await mountGate(path);
-  assert.equal(adminRendered(),true,`admin host should render ${path}`);
-  assert.equal(denied(),false);
+ for(const hostName of ['https://admin.lume.najbuilds.com','https://admin.staging.lume.najbuilds.com']){
+  for(const path of ['/admin','/admin/orders','/ADMIN/orders','/%61dmin/orders']){
+   setHost(hostName+path);
+   await mountGate(path);
+   assert.equal(adminRendered(),true,`${hostName} should render ${path}`);
+   assert.equal(denied(),false);
+  }
  }
  setHost('http://localhost:5173/admin/orders');
  await mountGate('/admin/orders');
@@ -371,9 +545,11 @@ test('F01 administrative lookalikes, traversal escapes and malformed representat
  // No exception is accepted as success: an unexpected mount/render failure propagates and fails the test.
  const malformedCases=[
   ['https://lume.najbuilds.com',{denied:true,admin:false,unavailable:false,trustedAdminHref:'https://admin.lume.najbuilds.com/admin'}],
+  ['https://staging.lume.najbuilds.com',{denied:true,admin:false,unavailable:false,trustedAdminHref:'https://admin.staging.lume.najbuilds.com/admin'}],
   ['https://lume-house-delta.vercel.app',{denied:true,admin:false,unavailable:false,trustedAdminHref:null}],
   ['https://evil.example',{denied:false,admin:false,unavailable:true,trustedAdminHref:null}],
   ['https://admin.lume.najbuilds.com',{denied:false,admin:true,unavailable:false,trustedAdminHref:null}],
+  ['https://admin.staging.lume.najbuilds.com',{denied:false,admin:true,unavailable:false,trustedAdminHref:null}],
   ['http://localhost:5173',{denied:false,admin:true,unavailable:false,trustedAdminHref:null}],
  ];
  for(const [hostName,expected] of malformedCases)await assertMalformedPathOutcome(hostName,expected);
@@ -426,6 +602,8 @@ test('F03 denial pages expose main landmark, heading, skip link and no customer 
  const cases=[
   ['https://lume.najbuilds.com/admin/orders','Administration is not available here.'],
   ['https://admin.lume.najbuilds.com/account','This address is for administration only.'],
+  ['https://staging.lume.najbuilds.com/admin/orders','Administration is not available here.'],
+  ['https://admin.staging.lume.najbuilds.com/account','This address is for administration only.'],
   ['https://evil.example/','This address is not configured for Lumé House.'],
  ];
  for(const [url,title] of cases){
@@ -446,4 +624,30 @@ test('F03 denial pages expose main landmark, heading, skip link and no customer 
   // Action links remain keyboard-accessible anchors/buttons.
   for(const a of host.querySelectorAll('a')) assert.ok(a.getAttribute('href'),`anchor missing href for ${url}`);
  }
+});
+
+test('F02-R01 local hosts retain shared customer and administrative routing',async()=>{
+  const surface=modules.surface;
+  for(const origin of ['http://localhost:5173','http://127.0.0.1:5173','http://[::1]:5173']){
+    const local=surface.getSurfacePolicy(new URL(origin).hostname);
+    assert.equal(surface.usesDedicatedAdminRoutingSurface(local),false,origin);
+    assert.equal(surface.usesAdminAuthSurface(local),true,origin);
+    assert.equal(surface.usesAdminDefaultSurface(local),false,origin);
+    const cases=[
+      ['/','Customer Storefront'],
+      ['/account','Customer Account'],
+      ['/products/example','Customer Product'],
+      ['/admin','Authorized Owner workspace'],
+      ['/admin/orders','Authorized Owner workspace'],
+      ['/invitation','Invitation acceptance surface'],
+    ];
+    for(const [path,marker] of cases){
+      setHost(origin+path);
+      await mountGate(path);
+      assert.match(host.textContent,new RegExp(marker),`${origin}${path}`);
+      assert.doesNotMatch(host.textContent,/administration only|not configured for Lumé House|Administration is not available here/,`${origin}${path}`);
+      assert.equal(host.querySelector('#surface-location-probe')?.getAttribute('data-pathname'),path,`${origin}${path} must not redirect`);
+      assert.equal(robotsMeta(),null,`${origin}${path}`);
+    }
+  }
 });
