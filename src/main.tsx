@@ -1,3 +1,5 @@
+import { INVITATION_PATH } from './features/invitations/invitationLink';
+import { InvitationPage } from './features/invitations/InvitationPage';
 import { ProductDetailsPage } from "./features/products/ProductDetailsPage";
 import { DirectCheckoutPage } from './features/checkout/DirectCheckoutPage';
 import { AdminPage } from "./features/admin/AdminPage";
@@ -26,6 +28,7 @@ import "./motion.css";
 
 const router = createBrowserRouter(createRoutesFromElements(
             <Route element={<><SurfaceMetadata /><SurfaceRouteGate /></>}>
+            <Route path={INVITATION_PATH} element={<AuthProvider><InvitationPage /></AuthProvider>} />
             <Route element={<AuthProvider><ProductProvider><CartProvider><CurrencyProvider><NotificationProvider><Layout /></NotificationProvider></CurrencyProvider></CartProvider></ProductProvider></AuthProvider>}>
               <Route path="/" element={<ShopPage />} />
               <Route path="/admin/*" element={<AdminPage />} />

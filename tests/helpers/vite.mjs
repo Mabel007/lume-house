@@ -7,7 +7,9 @@ export async function createServer(options={}) {
   const cacheDir=mkdtempSync(join(parent,'lume-vite-test-'));
   const cleanup=()=>{
     if(dirname(resolve(cacheDir))!==parent || !basename(cacheDir).startsWith('lume-vite-test-')) throw new Error('Unexpected test cache path');
-    rmSync(cacheDir,{recursive:true,force:true});
+    // Windows can briefly report ENOTEMPTY while Vite closes transient deps.
+    // Bounded retries keep the path guard intact without flaky cleanup failures.
+    rmSync(cacheDir,{recursive:true,force:true,maxRetries:5,retryDelay:50});
   };
   try {
     // SSR tests do not consume file-change events. Disabling HMR alone leaves

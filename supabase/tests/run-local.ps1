@@ -169,6 +169,13 @@ $guard$;
   Run-Sql 'three-role authorization, cutover, expiry and preservation' (Read-Sql (Join-Path $testRoot 'role-contract-v3.sql'))
   node (Join-Path $testRoot 'role-contract-v3-concurrency.mjs') $containerName
   if ($LASTEXITCODE -ne 0) { throw 'Three-role concurrency validation failed' }
+  Run-Sql 'forward-only invitation contract migration' (Read-Sql (Join-Path $supabaseRoot 'migrations/20261129007000_business_invitations.sql'))
+  Run-Sql 'forward-only service-only invitation delivery migration' (Read-Sql (Join-Path $supabaseRoot 'migrations/20261129008000_business_invitation_delivery.sql'))
+  $invitationSetup = Read-Sql (Join-Path $testRoot 'invitations-setup.sql')
+  Run-Sql 'invitation owner and recipient contract' ('begin;' + $invitationSetup + (Read-Sql (Join-Path $testRoot 'invitations.sql')))
+  Run-Sql 'service-only invitation delivery and reconciliation' ('begin;' + $invitationSetup + (Read-Sql (Join-Path $testRoot 'invitation-delivery.sql')))
+  node (Join-Path $testRoot 'invitation-delivery-concurrency.mjs') $containerName
+  if ($LASTEXITCODE -ne 0) { throw 'Invitation delivery concurrency validation failed' }
   Run-Sql 'fixture rollback leaves no identities/private data' @'
 do $$
 begin
@@ -193,6 +200,10 @@ begin
     or exists(select 1 from public.inventory_ledger)
     or exists(select 1 from public.customer_addresses)
     or exists(select 1 from public.customer_notifications)
+    or exists(select 1 from public.business_invitations)
+    or exists(select 1 from public.business_invitation_history)
+    or exists(select 1 from public.invitation_delivery_jobs)
+    or exists(select 1 from public.invitation_delivery_history)
     or (select count(*) from public.product_variants) <> 20
     or (select count(*) from public.products where active and currency='NLE') <> 20 then
     raise exception 'Unexpected fixture persistence or seed mutation';

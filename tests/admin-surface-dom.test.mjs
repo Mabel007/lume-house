@@ -59,6 +59,7 @@ function gateRoutes(){
   React.createElement(Route,{element:React.createElement(Gate)},
    React.createElement(Route,{path:'/',element:'Customer Storefront'}),
    React.createElement(Route,{path:'/admin/*',element:'Authorized Owner workspace'}),
+   React.createElement(Route,{path:'/invitation',element:'Invitation acceptance surface'}),
    React.createElement(Route,{path:'/auth/callback',element:'Callback surface'}),
    React.createElement(Route,{path:'*',element:'Customer 404'})
   )
@@ -247,6 +248,58 @@ async function mountGate(pathname){
 function denied(){return /Administration is not available here/.test(host.textContent??'');}
 function adminRendered(){return /Authorized Owner workspace/.test(host.textContent??'');}
 function unavailable(){return /not configured for Lumé House/.test(host.textContent??'');}
+function invitationRendered(){return /Invitation acceptance surface/.test(host.textContent??'');}
+
+test('invitation route stays inside the surface gate and honors admin/local host policy',async()=>{
+ setHost('https://admin.lume.najbuilds.com/invitation');
+ await mountGate('/invitation');
+ assert.equal(invitationRendered(),true);
+ assert.equal(robotsMeta(),'noindex,nofollow');
+
+ setHost('http://localhost:5173/invitation');
+ await mountGate('/invitation');
+ assert.equal(invitationRendered(),true);
+ assert.equal(robotsMeta(),null);
+
+ setHost('https://lume.najbuilds.com/invitation');
+ await mountGate('/invitation');
+ assert.equal(invitationRendered(),false);
+ assert.match(host.textContent,/Invitations are not available here/);
+ assert.equal(host.querySelector('a.button')?.getAttribute('href'),'https://admin.lume.najbuilds.com/invitation');
+ assert.equal(robotsMeta(),null);
+
+ setHost('https://lume-house-delta.vercel.app/invitation');
+ await mountGate('/invitation');
+ assert.equal(invitationRendered(),false);
+ assert.match(host.textContent,/Invitations are not available here/);
+ assert.equal(host.querySelector('a.button'),null);
+
+ setHost('https://evil.example/invitation');
+ await mountGate('/invitation');
+ assert.equal(invitationRendered(),false);
+ assert.equal(unavailable(),true);
+ assert.equal(host.querySelector('a.button'),null);
+ assert.equal(robotsMeta(),'noindex,nofollow');
+});
+
+test('I3 invitation gate matches Router case, encoding and trailing slash semantics',async()=>{
+ for(const path of ['/invitation','/invitation/','/INVITATION','/InViTaTiOn/','/%69nvitation','/invitati%6fn','/%49NVITATION/']){
+  for(const origin of ['https://admin.lume.najbuilds.com','http://localhost:5173','https://lume.najbuilds.com','https://lume-house-delta.vercel.app','https://evil.example']){
+   const fragment='#invite=92000000-0000-4000-8000-000000000001.'+'a'.repeat(64);
+   setHost(origin+path+fragment);
+   // Mount with the fragment after modules have loaded: this models SPA entry
+   // without relying on the initial main.tsx capture side effect.
+   await mountGate(path+fragment);
+   const allowed=origin.includes('admin.lume.')||origin.includes('localhost');
+   assert.equal(invitationRendered(),allowed,`${origin}${path}`);
+   if(!allowed){
+    assert.equal(dom.window.location.hash,'');
+    assert.match(host.textContent,origin.includes('evil.example')?/not configured/:/Invitations are not available here/);
+    assert.equal(host.querySelector('a.button')?.getAttribute('href')??null,origin==='https://lume.najbuilds.com'?'https://admin.lume.najbuilds.com/invitation':null);
+   }
+  }
+ }
+});
 
 const malformedAdminPath='/admin/%E0%A4%A';
 async function assertMalformedPathOutcome(hostName,expected,mount=()=>mountGate(malformedAdminPath)){

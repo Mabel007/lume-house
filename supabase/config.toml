@@ -25,3 +25,10 @@ import_map = "./functions/deno.json"
 [functions.retry-failed-emails]
 verify_jwt = false
 import_map = "./functions/deno.json"
+
+# Local slice only. The invitation delivery entrypoint is hard-disabled and
+# validates Auth, Owner authority and origin itself when tests inject a handler.
+[functions.invitation-delivery]
+enabled = false
+verify_jwt = false
+import_map = "./functions/deno.json"
