@@ -248,6 +248,16 @@ function denied(){return /Administration is not available here/.test(host.textCo
 function adminRendered(){return /Authorized Owner workspace/.test(host.textContent??'');}
 function unavailable(){return /not configured for Lumé House/.test(host.textContent??'');}
 
+const malformedAdminPath='/admin/%E0%A4%A';
+async function assertMalformedPathOutcome(hostName,expected,mount=()=>mountGate(malformedAdminPath)){
+ setHost(hostName+malformedAdminPath);
+ await mount();
+ assert.equal(denied(),expected.denied,`malformed path must ${expected.denied?'':'not '}deny on ${hostName}`);
+ assert.equal(adminRendered(),expected.admin,`malformed path must ${expected.admin?'render':'not render'} admin on ${hostName}`);
+ assert.equal(unavailable(),expected.unavailable,`malformed path must ${expected.unavailable?'':'not '}be unavailable on ${hostName}`);
+ assert.equal(host.querySelector('a.button')?.getAttribute('href')??null,expected.trustedAdminHref,`malformed path must keep the expected trusted destination on ${hostName}`);
+}
+
 test('F01 gate blocks administrative route bypasses across case, encoding and malformed paths',async()=>{
  const storefrontBlocked=['/admin','/admin/orders','/ADMIN/orders','/Admin','/ADMIN','/%61dmin/orders','/%61dmin','/%41dmin/orders','/admin/orders?status=placed#history','/admin/orders?status=placed','/ADMIN/orders?status=placed','/%61dmin/orders?status=placed','/admin/%6Frders','/admin/./orders','/admin/orders/../orders'];
  for(const path of storefrontBlocked){
@@ -297,20 +307,30 @@ test('F01 administrative lookalikes, traversal escapes and malformed representat
   assert.equal(denied()||/Customer 404|not configured/.test(host.textContent??''),true,`encoded separator must fail safely ${path}`);
  }
 
- for(const path of ['/%2561dmin/orders','/%252561dmin/orders']){
+ for(const path of ['/%2561dmin/orders','/%252561dmin/orders','/admin/%252e%252e/account']){
   setHost('https://lume.najbuilds.com'+path);
   await mountGate(path);
-  assert.equal(adminRendered(),false,`double encoded must not render admin ${path}`);
-  assert.equal(denied()||/Customer 404/.test(host.textContent??''),true,`double encoded must fail safely ${path}`);
+  assert.equal(adminRendered(),false,`double/nested encoded must not render admin ${path}`);
+  assert.equal(denied()||/Customer 404/.test(host.textContent??''),true,`double/nested encoded must fail safely ${path}`);
  }
 
- // Malformed percent encoding must fail safely and never mount admin on restricted surfaces.
- for(const hostName of ['https://lume.najbuilds.com','https://lume-house-delta.vercel.app','https://evil.example']){
-  setHost(hostName+'/admin/%E0%A4%A');
-  let threw=false;
-  try{ await mountGate('/admin/%E0%A4%A'); }catch{ threw=true; }
-  if(!threw) assert.equal(adminRendered(),false,`malformed encoding must not render admin on ${hostName}`);
- }
+ // Malformed percent encoding must produce the exact controlled outcome for each host.
+ // No exception is accepted as success: an unexpected mount/render failure propagates and fails the test.
+ const malformedCases=[
+  ['https://lume.najbuilds.com',{denied:true,admin:false,unavailable:false,trustedAdminHref:'https://admin.lume.najbuilds.com/admin'}],
+  ['https://lume-house-delta.vercel.app',{denied:true,admin:false,unavailable:false,trustedAdminHref:null}],
+  ['https://evil.example',{denied:false,admin:false,unavailable:true,trustedAdminHref:null}],
+  ['https://admin.lume.najbuilds.com',{denied:false,admin:true,unavailable:false,trustedAdminHref:null}],
+  ['http://localhost:5173',{denied:false,admin:true,unavailable:false,trustedAdminHref:null}],
+ ];
+ for(const [hostName,expected] of malformedCases)await assertMalformedPathOutcome(hostName,expected);
+});
+
+test('F07 rejects an unexpected application exception instead of treating it as route protection',async()=>{
+ await assert.rejects(
+  assertMalformedPathOutcome('https://lume.najbuilds.com',{denied:true,admin:false,unavailable:false,trustedAdminHref:'https://admin.lume.najbuilds.com/admin'},async()=>{throw new Error('arbitrary application crash');}),
+  /arbitrary application crash/
+ );
 });
 
 test('F02 storefront denial preserves validated admin deep link and strips unsafe params/fragments',async()=>{

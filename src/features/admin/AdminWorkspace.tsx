@@ -3,6 +3,7 @@ import { useAdminDraftNavigation } from './adminFormBehavior';
 import { useContext, useRef, useState } from 'react';
 import { Link, NavLink, Route, Routes, useLocation, UNSAFE_DataRouterContext } from 'react-router-dom';
 import { adminNavigation, adminSection } from '../../config/adminNavigation';
+import { canManageBusinessAccess } from './businessAccess';
 import { useAuth } from '../auth/AuthContext';
 import { ProductManager } from './ProductManager';
 import { InventoryManager } from './InventoryManager';
@@ -12,7 +13,7 @@ import { AdminProfile } from './AdminProfile';
 import { AdminDashboard } from './AdminDashboard';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 
-export function AdminWorkspace({ token, role='legacy' }: { token: string; role?:'legacy'|'owner' }) {
+export function AdminWorkspace({ token, role='legacy' }: { token: string; role?:'legacy'|'owner'|'admin' }) {
   const workspace=useRef<HTMLDivElement>(null);const routerContext=useContext(UNSAFE_DataRouterContext);useAdminDraftNavigation(workspace,Boolean(routerContext));
   const { pathname } = useLocation();
   const section = adminSection(pathname);
@@ -27,7 +28,7 @@ export function AdminWorkspace({ token, role='legacy' }: { token: string; role?:
     <aside className="admin-sidebar">
       <p className="admin-sidebar-label">Workspace</p>
       <nav className="admin-navigation" aria-label="Business administration">
-        <ul>{adminNavigation.map(item => <li key={item.path}><NavLink to={item.path} end={item.path !== '/admin/orders'}>
+        <ul>{adminNavigation.filter(item=>item.path!=='/admin/memberships'||canManageBusinessAccess(role)).map(item => <li key={item.path}><NavLink to={item.path} end={item.path !== '/admin/orders'}>
           <span className="admin-nav-title">{item.title}</span><span className="admin-nav-summary">{item.summary}</span>
         </NavLink></li>)}</ul>
       </nav>
@@ -47,7 +48,7 @@ export function AdminWorkspace({ token, role='legacy' }: { token: string; role?:
           <Route path="inventory" element={<InventoryManager token={token} />} />
           <Route path="orders" element={<OrderManager token={token} />} />
           <Route path="orders/:orderId" element={<AdminOrderDetailPage token={token} />} />
-          <Route path="memberships" element={<MembershipManager token={token} />} />
+          <Route path="memberships" element={role==='owner'||role==='legacy'?<MembershipManager key={token} token={token} role={role}/>:<section><h2>Access unavailable</h2><p>Only the business Owner manages memberships and roles.</p><Link to="/admin">Back to Overview</Link></section>} />
           <Route path="profile" element={<AdminProfile token={token} role={role} />} />
           <Route path="*" element={<section><h2>Choose another section</h2><p>This administration page does not exist.</p><Link className="text-link" to="/admin">Back to Overview</Link></section>} />
         </Routes>

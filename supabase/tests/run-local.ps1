@@ -40,7 +40,7 @@ function Run-CountryChecks {
   if ($LASTEXITCODE -ne 0) { throw 'Country concurrency checks failed' }
 }
 try {
-  docker run --detach --rm --network none --name $containerName -e POSTGRES_HOST_AUTH_METHOD=trust postgres:14.1-alpine
+  docker run --detach --rm --pull=never --network none --name $containerName -e POSTGRES_HOST_AUTH_METHOD=trust postgres:14.1-alpine
   if ($LASTEXITCODE -ne 0) { throw 'Could not create isolated test container' }
   $created = $true
   $ready = $false

@@ -28,7 +28,7 @@ export function MembershipContent({state,currentUserId,busy,revoke,reload,reason
  if(state.status==='error')return <p data-admin-uncertain={state.uncertain} ref={errorTarget} tabIndex={-1}>{state.message} <button type="button" disabled={busy} onClick={reload}>Reload memberships</button></p>;
  return <><MembershipRows members={state.members} currentUserId={currentUserId} busy={busy} revoke={revoke} reasons={reasons} reasonChanged={reasonChanged} validation={validation}/>{historyPanel??<MembershipHistory history={state.history} currentUserId={currentUserId}/>}</>;
 }
-export function MembershipManager({token}:{token:string}){
+export function MembershipManager({token,role='legacy'}:{token:string;role?:'legacy'|'owner'}){
  const {session}=useAuth();const currentUserId=session?.user.id??null;
  const [busy,setBusy]=useState(false);const submitting=useRef(false);const [revision,setRevision]=useState(0);const generation=useRef(0);
  const [notice,setNotice]=useState('');const [validation,setValidation]=useState<{id:string;message:string}|null>(null);const [reasons,setReasons]=useState<Record<string,string>>({});const [pendingReview,setPendingReview]=useState(false);
@@ -52,7 +52,7 @@ export function MembershipManager({token}:{token:string}){
  catch(cause){setPendingReview(true);generation.current+=1;setResult({token,revision,state:{status:'error',members:[],history:[],message:membershipFailure(cause,true),uncertain:true}});}
  finally{submitting.current=false;setBusy(false);}
  }
- return <section data-admin-uncertain={pendingReview}><h2>Admin memberships</h2><p>Every active business admin currently has the same administration permissions: catalogue, inventory, orders and membership revocation. There is no separate owner or staff role here.</p><p className="admin-field-help">Provisioning and first-admin recovery remain privileged service-only operations. Customer emails and Auth credentials are not exposed here. Self-revocation is disabled.</p>
+ return <section data-admin-uncertain={pendingReview}><h2>Admin memberships</h2><p>{role==='legacy'?'Every active business admin currently has the same administration permissions: catalogue, inventory, orders and membership revocation. There is no separate owner or staff role here.':'Only the protected Owner manages memberships and roles. Admins have operational access; Staff access is restricted.'}</p><p className="admin-field-help">Provisioning and first-admin recovery remain privileged service-only operations. Customer emails and Auth credentials are not exposed here. Self-revocation is disabled.</p>
  {notice&&<p role="status" className="admin-save-notice" ref={noticeTarget} tabIndex={-1}>{notice}</p>}
  {pendingReview&&state.status==='ready'&&<p>The previous revocation was not confirmed. Review membership state and history before retrying.</p>}
  <MembershipContent state={state} currentUserId={currentUserId} busy={busy} revoke={(event,member)=>void revoke(event,member)} reload={reload} reasons={reasons} reasonChanged={(id,value)=>setReasons(current=>({...current,[id]:value}))} validation={validation} historyPanel={<AdminMembershipHistory token={token} currentUserId={currentUserId} denied={historyDenied}/>}/>

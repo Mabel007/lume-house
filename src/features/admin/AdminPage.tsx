@@ -26,7 +26,7 @@ function AdminAccess({ token }: { token: string }) {
     return () => { active = false; };
   }, [token,revision]);
   if (state === 'staff') return <StaffWorkspace token={token} />;
-  if (state === 'legacy' || state === 'owner') return <AdminWorkspace token={token} role={state} />;
+  if (state === 'legacy' || state === 'owner' || state === 'admin') return <AdminWorkspace token={token} role={state} />;
   return <AdminGate>
     {state === 'loading' && <p role="status">Checking administration access…</p>}
     <AdminReadState message={state==='error'?'Administration access could not be checked.':state==='denied'?'This account does not have business administration access.':''} retry={()=>{setState('loading');setRevision(value=>value+1);}} retryLabel="Retry access check"/>

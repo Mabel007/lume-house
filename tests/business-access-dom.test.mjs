@@ -19,17 +19,35 @@ async function mount(node){root=createRoot(host);await act(async()=>root.render(
 async function click(label){const button=Array.from(host.querySelectorAll('button')).find(node=>node.textContent===label);assert.ok(button);await act(async()=>button.click());}
 const order={order_reference:'LH-FIXTURE',created_at:'2026-10-11T00:00:00Z',status:'placed',total_cents:100};
 
-test('trusted own-role check fails closed, freezes bearer and only missing migration permits compatibility fallback',async()=>{
+test('trusted own-role check fails closed, freezes bearer and never infers legacy from a missing role endpoint',async()=>{
  const {checkBusinessAccess}=await module('admin/businessAccess.ts');
- for(const role of ['owner','staff','legacy']){const {value,calls}=client(()=>({data:role,error:null}));assert.equal(await checkBusinessAccess(value,'synthetic'),role);assert.equal(calls[0].token,'Bearer synthetic');}
+ for(const role of ['owner','admin','staff','legacy']){const {value,calls}=client(()=>({data:role,error:null}));assert.equal(await checkBusinessAccess(value,'synthetic'),role);assert.equal(calls[0].token,'Bearer synthetic');}
  for(const code of ['42501','transport']){const {value,calls}=client(()=>({data:null,error:{code}}));if(code==='42501')assert.equal(await checkBusinessAccess(value,'x'),null);else await assert.rejects(checkBusinessAccess(value,'x'));assert.equal(calls.length,1);}
- for(const code of ['PGRST202','42883']){const {value,calls}=client(name=>({data:name==='is_business_admin'?true:null,error:name==='business_access_v1'?{code}:null}));assert.equal(await checkBusinessAccess(value,'x'),'legacy');assert.deepEqual(calls.map(c=>c.name),['business_access_v1','is_business_admin']);}
+ for(const code of ['PGRST202','42883']){const {value,calls}=client(()=>({data:null,error:{code}}));await assert.rejects(checkBusinessAccess(value,'x'));assert.deepEqual(calls.map(c=>c.name),['business_access_v1']);}
  const {value}=client(()=>({data:{role:'owner',user_id:'spoof'},error:null}));await assert.rejects(checkBusinessAccess(value,'x'));
+});
+test('delegated Admin direct Access URL cannot mount membership reads or controls',async()=>{
+ const {AdminPage}=await module('admin/AdminPage.tsx');const {AuthContext}=await module('auth/AuthContext.ts');
+ const {calls}=client(name=>{assert.equal(name,'business_access_v1');return {data:'admin',error:null};});
+ await mount(React.createElement(MemoryRouter,{initialEntries:['/admin/memberships']},React.createElement(AuthContext.Provider,{value:{session:{user:{id:'fixture'},access_token:'admin-token'},loading:false}},React.createElement(Routes,null,React.createElement(Route,{path:'/admin/*',element:React.createElement(AdminPage)})))));
+ assert.match(host.textContent,/Only the business Owner/);assert.equal(host.querySelector('a[href="/admin/memberships"]'),null);assert.equal(host.querySelector('form'),null);assert.deepEqual(calls.map(c=>c.name),['business_access_v1']);
+});
+test('account switch discards late Owner authorization before Admin can see Access',async()=>{
+ const {AdminPage}=await module('admin/AdminPage.tsx');const {AuthContext}=await module('auth/AuthContext.ts');const old=deferred();
+ client((name,args,token)=>{assert.equal(name,'business_access_v1');return token==='Bearer old-owner'?old.promise:{data:'admin',error:null};});
+ const node=token=>React.createElement(MemoryRouter,{initialEntries:['/admin/memberships']},React.createElement(AuthContext.Provider,{value:{session:{user:{id:token},access_token:token},loading:false}},React.createElement(Routes,null,React.createElement(Route,{path:'/admin/*',element:React.createElement(AdminPage)}))));
+ await mount(node('old-owner'));await act(async()=>root.render(node('new-admin')));await act(async()=>old.resolve({data:'owner',error:null}));assert.match(host.textContent,/Only the business Owner/);assert.doesNotMatch(host.textContent,/Admin memberships|Membership history/);
 });
 test('staff parsers project only approved fields and reject malformed counts, pages and statuses',async()=>{
  const {parseStaffOrders,parseStaffDashboard}=await module('admin/businessAccess.ts');
  const result=parseStaffOrders({items:[{...order,customer_email:'private@example.invalid',payment_status:'paid',id:'private'}],has_more:false});assert.deepEqual(result,{items:[order],has_more:false});assert.deepEqual(parseStaffDashboard({open_orders:1,completed_orders:0,cancelled_orders:0,awaiting_payment:1}),{open_orders:1,completed_orders:0,cancelled_orders:0});
  for(const value of [null,{items:[],has_more:'true'},{items:[{...order,status:'paid'}],has_more:false},{items:[{...order,total_cents:-1}],has_more:false},{items:[order,order],has_more:false}])assert.throws(()=>parseStaffOrders(value));assert.throws(()=>parseStaffDashboard({open_orders:-1,completed_orders:0,cancelled_orders:0}));
+});
+test('Admin own profile keeps readable identity copy without an Access link',async()=>{
+ const {AdminProfile}=await module('admin/AdminProfile.tsx');const {AuthContext}=await module('auth/AuthContext.ts');
+ const {calls}=client(name=>{assert.equal(name,'is_business_admin');return {data:true,error:null};});
+ await mount(React.createElement(MemoryRouter,null,React.createElement(AuthContext.Provider,{value:{session:{user:{id:'fixture',email:'own@example.invalid',user_metadata:{name:'Fixture Admin'},app_metadata:{provider:'google'}}},signOut:async()=>{}}},React.createElement(AdminProfile,{token:'admin-token',role:'admin'}))));
+ assert.match(host.textContent,/Admin: full operational access/);assert.match(host.textContent,/Lumé House/);assert.equal(host.querySelector('a[href="/admin/memberships"]'),null);assert.equal(calls[0].token,'Bearer admin-token');
 });
 test('staff gate exposes only read-only summaries and no owner links or mutation calls',async()=>{
  const {AdminPage}=await module('admin/AdminPage.tsx');const {AuthContext}=await module('auth/AuthContext.ts');
