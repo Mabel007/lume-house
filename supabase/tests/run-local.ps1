@@ -40,7 +40,7 @@ function Run-CountryChecks {
   if ($LASTEXITCODE -ne 0) { throw 'Country concurrency checks failed' }
 }
 try {
-  docker run --detach --rm --network none --name $containerName -e POSTGRES_HOST_AUTH_METHOD=trust postgres:14.1-alpine
+  docker run --detach --rm --pull=never --network none --name $containerName -e POSTGRES_HOST_AUTH_METHOD=trust postgres:14.1-alpine
   if ($LASTEXITCODE -ne 0) { throw 'Could not create isolated test container' }
   $created = $true
   $ready = $false
@@ -163,6 +163,19 @@ $guard$;
   Run-Sql 'S02 migration privilege validation' (Read-Sql (Join-Path $repoRoot 'tests/s02-migration-validation.sql'))
   node (Join-Path $testRoot 's02-concurrency.mjs') $containerName
   if ($LASTEXITCODE -ne 0) { throw 'S02 two-session checks failed' }
+  node (Join-Path $testRoot 'role-contract-v3-upgrade.mjs') $containerName
+  if ($LASTEXITCODE -ne 0) { throw 'Role-contract v3 populated-v2 forward preservation failed' }
+  Run-Sql 'protected business roles forward migration' (Read-Sql (Join-Path $supabaseRoot 'migrations/20261105006000_protected_business_roles.sql'))
+  Run-Sql 'three-role authorization, cutover, expiry and preservation' (Read-Sql (Join-Path $testRoot 'role-contract-v3.sql'))
+  node (Join-Path $testRoot 'role-contract-v3-concurrency.mjs') $containerName
+  if ($LASTEXITCODE -ne 0) { throw 'Three-role concurrency validation failed' }
+  Run-Sql 'forward-only invitation contract migration' (Read-Sql (Join-Path $supabaseRoot 'migrations/20261129007000_business_invitations.sql'))
+  Run-Sql 'forward-only service-only invitation delivery migration' (Read-Sql (Join-Path $supabaseRoot 'migrations/20261129008000_business_invitation_delivery.sql'))
+  $invitationSetup = Read-Sql (Join-Path $testRoot 'invitations-setup.sql')
+  Run-Sql 'invitation owner and recipient contract' ('begin;' + $invitationSetup + (Read-Sql (Join-Path $testRoot 'invitations.sql')))
+  Run-Sql 'service-only invitation delivery and reconciliation' ('begin;' + $invitationSetup + (Read-Sql (Join-Path $testRoot 'invitation-delivery.sql')))
+  node (Join-Path $testRoot 'invitation-delivery-concurrency.mjs') $containerName
+  if ($LASTEXITCODE -ne 0) { throw 'Invitation delivery concurrency validation failed' }
   Run-Sql 'fixture rollback leaves no identities/private data' @'
 do $$
 begin
@@ -174,6 +187,9 @@ begin
     or exists(select 1 from public.business_roles)
     or exists(select 1 from public.business_role_history)
     or exists(select 1 from public.business_role_activation)
+    or exists(select 1 from public.business_owner_identity)
+    or exists(select 1 from public.business_role_environment)
+    or exists(select 1 from public.business_role_contract_events)
     or (select enabled from public.business_role_control)
     or exists(select 1 from public.order_cancellation_requests)
     or exists(select 1 from public.business_order_operations)
@@ -184,6 +200,10 @@ begin
     or exists(select 1 from public.inventory_ledger)
     or exists(select 1 from public.customer_addresses)
     or exists(select 1 from public.customer_notifications)
+    or exists(select 1 from public.business_invitations)
+    or exists(select 1 from public.business_invitation_history)
+    or exists(select 1 from public.invitation_delivery_jobs)
+    or exists(select 1 from public.invitation_delivery_history)
     or (select count(*) from public.product_variants) <> 20
     or (select count(*) from public.products where active and currency='NLE') <> 20 then
     raise exception 'Unexpected fixture persistence or seed mutation';

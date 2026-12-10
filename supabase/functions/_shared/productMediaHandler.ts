@@ -37,6 +37,18 @@ export function productMediaHandler(config:MediaConfig, factory:typeof createCli
    const key=crypto.randomUUID()+'.png',privileged=factory(config.url,config.serviceKey,opts);
    const upload=await privileged.storage.from('product-media').upload(key,image.bytes,{contentType:'image/png',upsert:false});
    if(upload.error)return reply('UPLOAD_UNAVAILABLE',503);
+   // Storage and PostgreSQL are separate transactions. Recheck after an in-flight
+   // upload; failed authorization removes only this request's newly generated object.
+   const removeStagedObject=async()=>{
+    try {
+     const {error}=await privileged.storage.from('product-media').remove([key]);
+     if(error)console.warn('product-media staged object cleanup failed',{bucket:'product-media',reason:'storage_error'});
+    } catch {
+     console.warn('product-media staged object cleanup failed',{bucket:'product-media',reason:'storage_exception'});
+    }
+   };
+   const finalAccess=await caller.rpc('is_business_admin');
+   if(finalAccess.error||finalAccess.data!==true){await removeStagedObject();return reply('ADMIN_REQUIRED',403);}
    const registry=await privileged.rpc('register_product_image_v1',{p_path:key,p_width:image.width,p_height:image.height,p_bytes:image.bytes.length});
    // Fail closed: failed registration leaves private, unreferenced bytes, never public media.
    if(registry.error)return reply('UPLOAD_UNCONFIRMED',503);

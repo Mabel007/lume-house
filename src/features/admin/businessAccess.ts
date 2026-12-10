@@ -1,15 +1,14 @@
 import type {SupabaseClient} from '@supabase/supabase-js';
-import {checkAdmin} from './adminRepository';
 import {adminDate,adminInteger,adminRecord,adminText,parseAdminRows} from './adminValidation';
 
-export type BusinessAccess='legacy'|'owner'|'staff';
+export type BusinessAccess='legacy'|'owner'|'admin'|'staff';
+// Legacy is returned only by the authoritative disabled-mode RPC. A missing
+// role endpoint cannot prove that a deployment is still in legacy mode.
+export const canManageBusinessAccess=(role:BusinessAccess)=>role==='owner'||role==='legacy';
 export async function checkBusinessAccess(client:SupabaseClient,token:string):Promise<BusinessAccess|null>{
  const {data,error}=await client.rpc('business_access_v1').setHeader('Authorization',`Bearer ${token}`);
- // Only an absent expand-first migration permits legacy fallback. Network and
- // authorization failures never cause an unrestricted-admin fallback.
- if(error?.code==='PGRST202'||error?.code==='42883')return await checkAdmin(client,token)?'legacy':null;
  if(error?.code==='42501')return null;
- if(error||!['legacy','owner','staff'].includes(data as string))throw new Error('Business access could not be checked.');
+ if(error||!['legacy','owner','admin','staff'].includes(data as string))throw new Error('Business access could not be checked.');
  return data as BusinessAccess;
 }
 const statuses=['placed','confirmed','processing','ready_for_pickup','out_for_delivery','completed','cancelled'];

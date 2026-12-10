@@ -7,11 +7,18 @@ export const adminNavigation = [
   { path: '/admin/profile', title: 'Profile', summary: 'Your admin account', description: 'Review your sign-in identity, administration access and account security.' },
 ] as const;
 
+function decodePathname(pathname: string): string {
+  try { return decodeURI(pathname); } catch { return pathname; }
+}
+
 export function isAdminRoute(pathname: string): boolean {
-  return pathname === '/admin' || pathname.startsWith('/admin/');
+  const path = decodePathname(pathname).replace(/\/+$/, '') || '/';
+  return /^\/admin(?:\/|$)/i.test(path);
 }
 
 export function adminSection(pathname: string) {
-  const path = pathname.replace(/\/+$/, '') || '/';
-  return adminNavigation.find(section => section.path === path || (section.path === '/admin/orders' && /^\/admin\/orders\/[^/]+$/.test(path)));
+  const path = decodePathname(pathname).replace(/\/+$/, '') || '/';
+  const normalized = /^\/admin(?:\/|$)/i.test(path) ? path.replace(/^\/admin/i, '/admin') : path;
+  const comparable = normalized.toLowerCase();
+  return adminNavigation.find(section => section.path === comparable || (section.path === '/admin/orders' && /^\/admin\/orders\/[^/]+$/i.test(normalized)));
 }

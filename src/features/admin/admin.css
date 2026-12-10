@@ -33,9 +33,17 @@
 .admin-page :focus-visible { outline: 3px solid #9a542e; outline-offset: 4px; }
 @media (min-width: 1000px) {
   .admin-workspace { grid-template-columns: 14rem minmax(0, 1fr); gap: 2rem; }
-  .admin-sidebar { position: sticky; top: 1.5rem; align-self: start; }
+  .admin-sidebar {
+    position: sticky;
+    top: 1.5rem;
+    align-self: start;
+    max-height: calc(100vh - 3rem);
+    max-height: calc(100dvh - 3rem);
+    overflow-y: auto;
+    padding: 6px;
+  }
   .admin-navigation ul { grid-template-columns: minmax(0, 1fr); }
-  .admin-navigation a { padding: 1rem; }
+  .admin-navigation a { padding: 1rem; scroll-margin-block: 6px; }
   .admin-nav-summary { display: block; }
   .admin-sidebar-note { display: block; margin-top: 1.5rem; font-size: .75rem; line-height: 1.7; color: #626c60; }
 }
@@ -216,3 +224,11 @@
 .admin-filter-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .admin-filter-actions .button { min-width: 8rem; }
 @media (max-width: 850px) { .admin-filter-actions { width: 100%; } .admin-filter-actions .button { flex: 1; } }
+
+.admin-skip-link:focus-visible,
+#admin-main-content:focus-visible {
+  outline: 3px solid #726244;
+  outline-offset: 3px;
+}
+.admin-skip-link { z-index: 40; }
+#admin-main-content { scroll-margin-block-start: 1rem; }

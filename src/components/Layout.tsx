@@ -83,9 +83,9 @@ export function Layout() {
   }, [pathname, hash, key, productName]);
   return (
     <>
-      <a href="#main" className="skip-link">
+      {!administration && <a href="#main" className="skip-link">
         Skip to content
-      </a>
+      </a>}
       {!administration && <>
       <div className="announcement">
         {shop.tagline} <span>FREETOWN / SIERRA LEONE</span>

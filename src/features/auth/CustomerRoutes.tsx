@@ -7,9 +7,20 @@ import { useEffect } from 'react';
 import { consumeAdminAuthIntent } from './adminAuthIntent';
 import { consumeCustomerAuthReturn, hasCustomerAuthReturn } from './customerAuthIntent';
 import { directCheckoutPath } from '../checkout/directIntent';
+import { browserSurfacePolicy, usesAdminAuthSurface, usesAdminDefaultSurface } from '../../config/hostSurface';
 export function AuthCallback() {
  const {session,loading}=useAuth();const navigate=useNavigate();
- useEffect(()=>{if(loading||!session)return;try{const target=consumeAdminAuthIntent(window.sessionStorage)||consumeCustomerAuthReturn();if(target)void navigate(target,{replace:true});}catch{/* Continue to the customer Account if browser storage is unavailable. */}},[session,loading,navigate]);
+ const policy=browserSurfacePolicy();const adminDefault=usesAdminDefaultSurface(policy);const adminSurface=usesAdminAuthSurface(policy);
+ useEffect(()=>{
+  if(loading||!session)return;
+  try{
+   const adminIntent=adminSurface?consumeAdminAuthIntent(window.sessionStorage):null;
+   const target=adminIntent||(!adminDefault?consumeCustomerAuthReturn():null);
+   if(target){void navigate(target,{replace:true});return;}
+  }catch{/* Continue to the surface default when browser storage is unavailable. */}
+  if(adminDefault)void navigate('/admin',{replace:true});
+ },[session,loading,navigate,adminDefault,adminSurface]);
+ if(adminDefault)return <section className="wrap page-section"><p role="status">{session?'Returning to administration…':'Restoring your administration session…'}</p></section>;
  if(hasCustomerAuthReturn()&&!loading&&!session)return <section className="wrap page-section"><h1>Sign-in was not completed.</h1><p>Your selection is retained. Return to review it and retry Google sign-in.</p><Link className="button" to={directCheckoutPath}>Return to Buy Now review</Link></section>;
  return hasCustomerAuthReturn()?<section className="wrap page-section"><p role="status">Returning to checkout…</p></section>:<CustomerAccount/>;
 }

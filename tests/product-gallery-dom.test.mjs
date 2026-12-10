@@ -22,3 +22,34 @@ test('mounted gallery reorders primary and confirms exact submitted ordering',as
 test('mounted gallery surfaces stale failure and permits deliberate reload/retry',async()=>{const state=mock({fail:true});await mount();await click([...host.querySelectorAll('button')].find(button=>button.textContent==='Save gallery'));assert.match(host.querySelector('[role="alert"]').textContent,/changed/);await click([...host.querySelectorAll('button')].find(button=>button.textContent==='Reload gallery / Retry'));assert.equal(state.loads,2);assert.equal(host.querySelector('[role="alert"]'),null);assert.match(host.textContent,/Primary/);});
 test('account switch discards stale gallery response without cross-user display',async()=>{let resolve;const pending=new Promise(done=>resolve=done);mock({pending});await mount('first');await act(async()=>root.render(React.createElement(Editor,props('second'))));await act(async()=>resolve({data:{items:[{source:'static',path:'/images/previous-user.png',position:0}],updated_at:'2026-10-10T00:00:00Z'},error:null}));assert.doesNotMatch(host.textContent,/previous-user/);assert.match(host.textContent,/mug.svg/);});
 test('mounted upload keeps a failed file for explicit retry and appends confirmed private media',async()=>{mock();let attempts=0;globalThis.__mediaClient.functions={invoke:async()=>++attempts===1?{error:{code:'fixture'},data:null}:{error:null,data:{source:'storage',path:'10000000-0000-4000-8000-000000000001.png'}}};await mount();const input=host.querySelector('input[type="file"]');Object.defineProperty(input,'files',{value:[new File([new Uint8Array([1])],'not-used.png',{type:'image/png'})]});await act(async()=>input.dispatchEvent(new dom.window.Event('change',{bubbles:true})));let button=[...host.querySelectorAll('button')].find(item=>item.textContent==='Upload PNG / Retry upload');await click(button);assert.match(host.querySelector('[role="alert"]').textContent,/not confirmed/);assert.equal(button.disabled,false);await click(button);assert.equal(attempts,2);assert.match(host.textContent,/Save gallery to publish/);assert.match(host.textContent,/Uploaded PNG/);assert.equal(host.querySelectorAll('li').length,3);});
+
+for (const [status, message] of [
+ [401, /Sign in again/],
+ [403, /access was denied/],
+ [400, /non-interlaced/],
+ [503, /private copy may already exist/],
+]) {
+ test('upload HTTP '+status+' preserves the file and classifies failure without retrying',async()=>{
+  mock();
+  const access=[];
+  let attempts=0;
+  globalThis.__mediaClient.functions={invoke:async()=>{
+   attempts++;
+   return {data:null,error:{context:new Response(null,{status})}};
+  }};
+  root=createRoot(host);
+  await act(async()=>root.render(React.createElement(Editor,{...props('first'),accessChanged:value=>access.push(value)})));
+  const input=host.querySelector('input[type="file"]');
+  const file=new File(['fixture'],'selected.png',{type:'image/png'});
+  Object.defineProperty(input,'files',{value:[file]});
+  await act(async()=>input.dispatchEvent(new dom.window.Event('change',{bubbles:true})));
+  const upload=[...host.querySelectorAll('button')].find(button=>button.textContent.startsWith('Upload PNG'));
+  await click(upload);
+  assert.match(host.querySelector('[role="alert"]').textContent,message);
+  assert.equal(attempts,1);
+  assert.equal(input.files[0],file);
+  assert.equal(host.querySelectorAll('li').length,2);
+  assert.equal(access.includes(true),status===403);
+  assert.equal(upload.disabled,status===401);
+ });
+}

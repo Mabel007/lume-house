@@ -17,18 +17,51 @@ test('PNG rejects MIME forgery, corrupt bytes, empty and oversized files',async(
 test('PNG bounds decompression, dimensions, filters and supported encodings',async()=>{for(const options of [{width:4097},{width:4000,height:4000},{type:3},{pixels:Buffer.from([5,1,2,3,4])},{pixels:Buffer.alloc(100)},{pixels:Buffer.alloc(1)}])await assert.rejects(validateProductPng(png(options),'image/png'));});
 test('bounded body rejects oversized streamed requests without trusting content-length',async()=>{await assert.rejects(boundedImageBody(new Request('https://fixture.invalid',{method:'POST',body:new Uint8Array(MAX_IMAGE_BYTES+1)})));assert.deepEqual(Buffer.from(await boundedImageBody(new Request('https://fixture.invalid',{method:'POST',body:png()}))),png());});
 function fixture(options={}){
- const calls=[];let checks=0,uploads=0;
- const factory=(_url,credential)=>({auth:{getUser:async()=>({data:{user:options.invalidJwt?null:{id:'synthetic-unit-only'}},error:null})},rpc:async(name,args)=>{calls.push(name);if(name==='is_business_admin')return {data:options.denied?false:options.revoked?++checks===1:true,error:null};if(name==='catalogue_media_visible_v1')return {data:options.visible??true,error:null};assert.equal(credential,'fixture-service');return {data:null,error:options.registryFail?{code:'fixture'}:null,args};},storage:{from:bucket=>{assert.equal(bucket,'product-media');return {upload:async(path,bytes,settings)=>{calls.push('upload');assert.match(path,/^[0-9a-f-]+\.png$/);assert.equal(settings.upsert,false);assert.deepEqual(Buffer.from(bytes),png());return {error:options.failOnce&&uploads++===0?{code:'fixture'}:null};},download:async()=>{calls.push('download');return {data:new Blob([png()]),error:null};}};}}});
+ const calls=[],removed=[];let checks=0,uploads=0,uploadedKey=null;
+ const factory=(_url,credential)=>({
+  auth:{getUser:async()=>({data:{user:options.invalidJwt?null:{id:'synthetic-unit-only'}},error:null})},
+  rpc:async(name,args)=>{
+   calls.push(name);
+   if(name==='is_business_admin'){
+    checks++;
+    if(options.revokedAfterUpload&&checks===3)return {data:false,error:null};
+    if(options.recheckError&&checks===3)return {data:null,error:{code:'transport'}};
+    return {data:options.denied?false:options.revoked?checks===1:options.expiredDuringUpload||options.revokedAfterUpload?checks<=2:true,error:null};
+   }
+   if(name==='catalogue_media_visible_v1')return {data:options.visible??true,error:null};
+   assert.equal(credential,'fixture-service');
+   return {data:null,error:options.registryFail?{code:'fixture'}:null,args};
+  },
+  storage:{from:bucket=>{
+   assert.equal(bucket,'product-media');
+   return {
+    upload:async(path,bytes,settings)=>{
+     calls.push('upload');uploadedKey=path;
+     assert.match(path,/^[0-9a-f-]+\.png$/);
+     assert.equal(settings.upsert,false);
+     assert.deepEqual(Buffer.from(bytes),png());
+     return {error:options.failOnce&&uploads++===0?{code:'fixture'}:null};
+    },
+    remove:async(keys)=>{
+     calls.push('remove');removed.push(...keys);
+     if(options.cleanupError)return {error:{code:'fixture'}};
+     if(options.cleanupThrows)throw new Error('cleanup crash');
+     return {error:null};
+    },
+    download:async()=>{calls.push('download');return {data:new Blob([png()]),error:null};}
+   };
+  }}
+ });
  const handler=productMediaHandler({url:'https://fixture.invalid',anonKey:'fixture-public',serviceKey:'fixture-service',origins:['https://web.invalid']},factory);
- return {handler,calls};
+ return {handler,calls,removed,uploadedKey:()=>uploadedKey};
 }
 const uploadRequest=(headers={})=>new Request('https://fixture.invalid/product-media?filename=../../evil.svg',{method:'POST',headers:{Authorization:'Bearer synthetic-unit-only','Content-Type':'image/png',...headers},body:png()});
-test('upload denies anonymous, invalid identity, non-admin and revoked membership before Storage',async()=>{for(const options of [{invalidJwt:true},{denied:true},{revoked:true}]){const {handler,calls}=fixture(options);assert.ok([401,403].includes((await handler(uploadRequest())).status));assert.ok(!calls.includes('upload'));}const {handler,calls}=fixture();assert.equal((await handler(uploadRequest({Authorization:''}))).status,401);assert.deepEqual(calls,[]);});
-test('upload ignores filenames, validates content and registers only server-generated keys',async()=>{const {handler,calls}=fixture();const response=await handler(uploadRequest());assert.equal(response.status,201);assert.match((await response.json()).path,/^[0-9a-f-]+\.png$/);assert.deepEqual(calls,['is_business_admin','is_business_admin','upload','register_product_image_v1']);assert.equal((await handler(uploadRequest({'Content-Type':'image/svg+xml'}))).status,400);});
-test('upload failure permits explicit retry; unconfirmed registry never publishes',async()=>{const {handler}=fixture({failOnce:true});assert.equal((await handler(uploadRequest())).status,503);assert.equal((await handler(uploadRequest())).status,201);const failure=fixture({registryFail:true});assert.equal((await failure.handler(uploadRequest())).status,503);assert.ok(!failure.calls.includes('download'));});
+test('upload denies anonymous, invalid identity, non-admin and revoked membership before Storage',async()=>{for(const options of [{invalidJwt:true},{denied:true},{revoked:true}]){const {handler,calls,removed}=fixture(options);assert.ok([401,403].includes((await handler(uploadRequest())).status));assert.ok(!calls.includes('upload'));assert.deepEqual(removed,[]);}const {handler,calls,removed}=fixture();assert.equal((await handler(uploadRequest({Authorization:''}))).status,401);assert.deepEqual(calls,[]);assert.deepEqual(removed,[]);});
+test('upload ignores filenames, validates content and registers only server-generated keys',async()=>{const {handler,calls,removed}=fixture();const response=await handler(uploadRequest());assert.equal(response.status,201);assert.match((await response.json()).path,/^[0-9a-f-]+\.png$/);assert.deepEqual(calls,['is_business_admin','is_business_admin','upload','is_business_admin','register_product_image_v1']);assert.deepEqual(removed,[]);assert.equal((await handler(uploadRequest({'Content-Type':'image/svg+xml'}))).status,400);});
+test('upload failure permits explicit retry; unconfirmed registry never publishes',async()=>{const {handler,removed}=fixture({failOnce:true});assert.equal((await handler(uploadRequest())).status,503);assert.deepEqual(removed,[]);assert.equal((await handler(uploadRequest())).status,201);assert.deepEqual(removed,[]);const failure=fixture({registryFail:true});assert.equal((await failure.handler(uploadRequest())).status,503);assert.ok(!failure.calls.includes('download'));assert.deepEqual(failure.removed,[]);assert.ok(!failure.calls.includes('remove'));});
 test('public serving requires visible active-product reference; traversal and deletion denied',async()=>{const missing=fixture({visible:false});assert.equal((await missing.handler(new Request('https://fixture.invalid/product-media?key='+key))).status,404);assert.ok(!missing.calls.includes('download'));const {handler}=fixture();assert.equal((await handler(new Request('https://fixture.invalid/product-media?key=../evil.png'))).status,404);assert.equal((await handler(new Request('https://fixture.invalid/product-media',{method:'DELETE'}))).status,405);const image=await handler(new Request('https://fixture.invalid/product-media?key='+key));assert.equal(image.status,200);assert.equal(image.headers.get('content-type'),'image/png');assert.equal(image.headers.get('cache-control'),'no-store');assert.deepEqual(Buffer.from(await image.arrayBuffer()),png());});
 test('gallery validates ordering and makes primary selection deterministic',()=>{const rows=parseProductGallery([{source:'storage',path:key,position:1},{source:'static',path:'/images/mug.svg',position:0}]);const moved=moveGalleryImage(rows,1,0);assert.equal(moved[0].path,key);assert.equal(rows[0].path,'/images/mug.svg');assert.deepEqual(moved.map(row=>row.position),[0,1]);assert.throws(()=>parseProductGallery([{...rows[0],position:1}]));assert.throws(()=>parseProductGallery([{...rows[0],path:'/images/../evil.svg'}]));assert.throws(()=>parseProductGallery([rows[0],{...rows[0],position:1}]));});
-test('mobile resolver produces absolute static and uploaded URLs without privileged credentials',()=>{assert.equal(resolveProductMedia({source:'static',path:'/images/mug.svg',position:0},'https://api.invalid','https://web.invalid'), 'https://web.invalid/images/mug.svg');assert.equal(resolveProductMedia({source:'storage',path:key,position:0},'https://api.invalid','https://web.invalid'),'https://api.invalid/functions/v1/product-media?key='+key);assert.throws(()=>resolveProductMedia({source:'static',path:'/images/mug.svg',position:0},'https://api.invalid','http://unsafe.invalid'));});
+test('mobile resolver produces absolute static and uploaded URLs without privileged credentials',()=>{assert.equal(resolveProductMedia({source:'static',path:'/images/mug.svg',position:0},'https://api.invalid','https://web.invalid'), 'https://web.invalid/images/mug.svg');assert.equal(resolveProductMedia({source:'storage',path:key,position:0},'https://api.invalid','https://web.invalid'), 'https://api.invalid/functions/v1/product-media?key='+key);assert.throws(()=>resolveProductMedia({source:'static',path:'/images/mug.svg',position:0},'https://api.invalid','http://unsafe.invalid'));});
 test('catalogue uses gallery primary on cards and retains legacy fallback before migration',async()=>{
  const row={id:'fixture',name:'Test piece',description:'Product description',category:'Home',price_cents:100,currency:'NLE',image_path:'/images/mug.svg',background_color:'#ffffff',active:true};
  let fallback=false,requests=0;
@@ -40,3 +73,17 @@ let server;
 before(async()=>{server=await createServer({configFile:false,envDir:false,server:{middlewareMode:true,hmr:false}});});
 after(async()=>server.close());
 test('gallery renders accessible primary controls and legacy fallback',async()=>{const {ProductGallery}=await server.ssrLoadModule('/src/features/products/ProductGallery.tsx');const product={name:'Test piece',image:'/images/mug.svg',color:'#ffffff'};const legacy=renderToStaticMarkup(React.createElement(ProductGallery,{product}));assert.match(legacy,/src="\/images\/mug.svg"/);assert.doesNotMatch(legacy,/aria-pressed/);const gallery=renderToStaticMarkup(React.createElement(ProductGallery,{product:{...product,gallery:['/images/mug.svg','/images/arch-vase.webp']}}));assert.match(gallery,/aria-pressed="true"/);assert.match(gallery,/View image 2 of 2/);assert.match(gallery,/Primary/);});
+
+test('expiry during upload cleans only the generated object and prevents registration and success',async()=>{const {handler,calls,removed,uploadedKey}=fixture({expiredDuringUpload:true});assert.equal((await handler(uploadRequest())).status,403);assert.ok(calls.includes('upload'));assert.ok(!calls.includes('register_product_image_v1'));assert.ok(!calls.includes('download'));assert.deepEqual(removed,[uploadedKey()]);assert.equal(calls.filter(name=>name==='remove').length,1);});
+test('post-upload revocation, recheck errors and cleanup failures preserve denial without registry mutation',async()=>{
+ for(const options of [{revokedAfterUpload:true},{recheckError:true},{revokedAfterUpload:true,cleanupError:true},{revokedAfterUpload:true,cleanupThrows:true}]){
+  const {handler,calls,removed,uploadedKey}=fixture(options);
+  const response=await handler(uploadRequest());
+  assert.equal(response.status,403);
+  assert.equal((await response.json()).error,'ADMIN_REQUIRED');
+  assert.deepEqual(removed,[uploadedKey()]);
+  assert.equal(calls.filter(name=>name==='remove').length,1);
+  assert.ok(!calls.includes('register_product_image_v1'));
+  assert.ok(!calls.includes('download'));
+ }
+});

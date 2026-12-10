@@ -115,6 +115,26 @@ test('scoped workspace preserves routes, contextual headings and one active navi
   assert.match(html,/Sign Out/);assert.match(html,/admin-a@local.example.invalid/);
  }
 });
+test('mixed-case administrative sections mount matching workspace headings',async()=>{
+ const {AdminWorkspace}=await server.ssrLoadModule('/src/features/admin/AdminWorkspace.tsx');
+ const render=(path,role='owner')=>renderToStaticMarkup(React.createElement(MemoryRouter,{initialEntries:[path]},React.createElement(AuthContext.Provider,{value:{session:{user:{email:'admin-a@local.example.invalid'}},signOut:async()=>{},error:null}},React.createElement(Routes,null,React.createElement(Route,{path:'/admin/*',element:React.createElement(AdminWorkspace,{token:'local-component-token',role})})))));
+ const catalogue=render('/ADMIN/PRODUCTS');
+ assert.match(catalogue,/<h1>Catalogue<\/h1>/);
+ assert.match(catalogue,/Loading products/);
+ const inventory=render('/AdMiN/InVeNtOrY');
+ assert.match(inventory,/<h1>Inventory<\/h1>/);
+ assert.doesNotMatch(inventory,/Administration page not found/);
+ const detail=render('/ADMIN/ORDERS/11111111-1111-4111-8111-11111111111A');
+ assert.match(detail,/<h1>Orders<\/h1>/);
+ assert.match(detail,/Loading order details/);
+ const unknown=render('/ADMIN/UNKNOWN');
+ assert.match(unknown,/<h1>Administration page not found<\/h1>/);
+ assert.match(unknown,/This administration page does not exist/);
+ const governance=render('/ADMIN/MEMBERSHIPS','admin');
+ assert.match(governance,/<h1>Access<\/h1>/);
+ assert.match(governance,/Only the business Owner manages memberships and roles/);
+ assert.doesNotMatch(governance,/service-only operations/);
+});
 test('unknown admin route has contextual recovery and preserves sign-out error feedback',async()=>{
  const {AdminWorkspace}=await server.ssrLoadModule('/src/features/admin/AdminWorkspace.tsx');
  const html=renderToStaticMarkup(React.createElement(MemoryRouter,{initialEntries:['/admin/missing']},React.createElement(AuthContext.Provider,{value:{session:{user:{email:'admin-a@local.example.invalid'}},signOut:async()=>{},error:'Sign-out failed. Please try again.'}},React.createElement(Routes,null,React.createElement(Route,{path:'/admin/*',element:React.createElement(AdminWorkspace,{token:'local-component-token'})})))));

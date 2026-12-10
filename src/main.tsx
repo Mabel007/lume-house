@@ -1,3 +1,5 @@
+import { INVITATION_PATH } from './features/invitations/invitationLink';
+import { InvitationPage } from './features/invitations/InvitationPage';
 import { ProductDetailsPage } from "./features/products/ProductDetailsPage";
 import { DirectCheckoutPage } from './features/checkout/DirectCheckoutPage';
 import { AdminPage } from "./features/admin/AdminPage";
@@ -15,6 +17,8 @@ import { AuthProvider } from "./features/auth/AuthProvider";
 import { NotificationProvider } from "./components/NotificationProvider";
 import { AuthCallback, CustomerAccount, CustomerCheckout, CustomerOrders,CustomerOrder } from "./features/auth/CustomerRoutes";
 import { NotificationInbox } from "./features/notifications/NotificationInbox";
+import { SurfaceRouteGate } from "./components/SurfaceRouteGate";
+import { SurfaceMetadata } from "./components/SurfaceMetadata";
 import { AboutPage } from "./features/content/AboutPage";
 import { HelpPage } from "./features/content/HelpPage";
 import { DeliveryPickupPage, ReturnsRefundsPage, PrivacyPage, TermsPage } from "./features/content/PolicyPages";
@@ -23,6 +27,8 @@ import "./refinement.css";
 import "./motion.css";
 
 const router = createBrowserRouter(createRoutesFromElements(
+            <Route element={<><SurfaceMetadata /><SurfaceRouteGate /></>}>
+            <Route path={INVITATION_PATH} element={<AuthProvider><InvitationPage /></AuthProvider>} />
             <Route element={<AuthProvider><ProductProvider><CartProvider><CurrencyProvider><NotificationProvider><Layout /></NotificationProvider></CurrencyProvider></CartProvider></ProductProvider></AuthProvider>}>
               <Route path="/" element={<ShopPage />} />
               <Route path="/admin/*" element={<AdminPage />} />
@@ -55,6 +61,7 @@ const router = createBrowserRouter(createRoutesFromElements(
                   </section>
                 }
               />
+            </Route>
             </Route>
 ));
 ReactDOM.createRoot(document.getElementById("root")!).render(<React.StrictMode><RouterProvider router={router} /></React.StrictMode>);
