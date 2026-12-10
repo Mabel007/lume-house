@@ -1104,12 +1104,12 @@ test("Product Details route handles loading, error and inactive/missing products
 test('admin chrome is scoped without changing storefront landmarks or private Cart feedback',()=>{
  for(const path of ['/admin','/admin/orders','/admin/products','/admin/inventory','/admin/memberships','/admin/unknown']){
   const html=renderLayout(path,{items,status:'saving',error:'Synthetic Cart failure',retry(){}});
-  assert.match(html,/href="#main"/);assert.match(html,/<main id="main"[^>]*tabindex="-1"/);
+  assert.doesNotMatch(html,/href="#main"/);assert.match(html,/<main id="main"[^>]*tabindex="-1"/);
   assert.doesNotMatch(html,/Main navigation|<footer|Saving your Cart|Synthetic Cart failure/);
  }
  for(const path of ['/','/cart','/account/orders','/administrator']){
   const html=renderLayout(path,{items,status:'saving',error:'Synthetic Cart failure',retry(){}});
-  assert.match(html,/Main navigation/);assert.match(html,/<footer/);assert.match(html,/Saving your Cart/);assert.match(html,/Synthetic Cart failure/);
+  assert.match(html,/href="#main"/);assert.match(html,/Main navigation/);assert.match(html,/<footer/);assert.match(html,/Saving your Cart/);assert.match(html,/Synthetic Cart failure/);
  }
 });
 

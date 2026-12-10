@@ -73,3 +73,35 @@ test('staff dashboard only renders counts and own profile has sign-out without g
  await mount(React.createElement(StaffOverview,{token:'x'}));assert.match(host.textContent,/Open orders/);assert.doesNotMatch(host.textContent,/private/);
  await act(async()=>root.render(React.createElement(AuthContext.Provider,{value:{session:{user:{id:'fixture',email:'own@example.invalid',user_metadata:{name:'Own profile'},app_metadata:{provider:'google'}}},signOut:async()=>{signedOut++;}}},React.createElement(AdminProfile,{token:'x',role:'staff'}))));assert.match(host.textContent,/own@example.invalid|Staff: read-only/);assert.equal(host.querySelector('a[href="/admin/memberships"]'),null);await click('Sign Out');assert.equal(signedOut,0);await click('Cancel');assert.equal(signedOut,0);await click('Sign Out');await click('Sign out');assert.equal(signedOut,1);
 });
+
+test('admin skip link focuses the unique content target after masthead and workspace navigation',async()=>{
+ const {AdminPage}=await module('admin/AdminPage.tsx');
+ const {AuthContext}=await module('auth/AuthContext.ts');
+ for(const [loading,role,selector] of [
+  [true,null,'.admin-access'],
+  [false,null,'.admin-access'],
+  [false,'denied','.admin-access'],
+  [false,'owner','.admin-content'],
+  [false,'staff','.admin-content'],
+ ]){
+  client(name=>name==='business_access_v1'&&role==='denied'
+   ? {data:null,error:{code:'42501'}}
+   : {data:name==='business_access_v1'?role:[],error:null});
+  const session=role?{user:{id:'fixture'},access_token:'fixture'}:null;
+  const route=React.createElement(Route,{path:'/admin/*',element:React.createElement(AdminPage)});
+  const tree=React.createElement(AuthContext.Provider,{value:{session,loading}},React.createElement(Routes,null,route));
+  await mount(React.createElement(MemoryRouter,{initialEntries:['/admin']},tree));
+  const targets=host.querySelectorAll('#admin-main-content');
+  assert.equal(targets.length,1);
+  assert.ok(targets[0].matches(selector));
+  for(const chrome of host.querySelectorAll('.admin-masthead,.admin-sidebar')){
+   assert.ok(chrome.compareDocumentPosition(targets[0]) & 4);
+  }
+  const skip=host.querySelector('a[href="#admin-main-content"]');
+  skip.focus();
+  await act(async()=>skip.click());
+  assert.equal(dom.window.document.activeElement,targets[0]);
+  await act(async()=>root.unmount());
+  root=null;
+ }
+});

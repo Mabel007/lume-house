@@ -34,7 +34,7 @@ export function AdminWorkspace({ token, role='legacy' }: { token: string; role?:
       </nav>
       <p className="admin-sidebar-note">One workspace for your business.</p>
     </aside>
-    <div className="admin-content">
+    <div id="admin-main-content" tabIndex={-1} className="admin-content">
       <header className="admin-page-heading">
         <div><p className="eyebrow">Lumé House / Business</p><h1>{section?.title ?? 'Administration page not found'}</h1><p className="admin-page-description">{section?.description ?? 'Choose a section from the administration navigation.'}</p></div>
         <div className="admin-session"><span className="admin-account-label">{role==='owner'?'Owner':'Administrator'}</span><span className="admin-account-email">{session?.user.email ?? 'Authorized account'}</span><button className="admin-sign-out" data-admin-leave="true" disabled={signingOut} onClick={() => setConfirmOut(true)}>{signingOut ? 'Signing out…' : 'Sign Out'}</button></div>

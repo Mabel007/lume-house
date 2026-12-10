@@ -12,7 +12,7 @@ import { AdminWorkspace } from './AdminWorkspace';
 import './admin.css';
 
 function AdminGate({ children }: { children: ReactNode }) {
-  return <div className="admin-access"><p className="eyebrow">Business administration</p><h1>Administration</h1>{children}</div>;
+  return <div id="admin-main-content" tabIndex={-1} className="admin-access"><p className="eyebrow">Business administration</p><h1>Administration</h1>{children}</div>;
 }
 
 function AdminAccess({ token }: { token: string }) {
@@ -44,6 +44,10 @@ export function AdminPage() {
   const [starting,setStarting]=useState(false);
   async function enter(){setStarting(true);try{await signIn(location.pathname+location.search+location.hash);}finally{setStarting(false);}}
   return <section className="admin-page">
+    <a className="skip-link admin-skip-link" href="#admin-main-content" onClick={event => {
+      event.preventDefault();
+      document.getElementById('admin-main-content')?.focus();
+    }}>Skip to content</a>
     <header className="admin-masthead">
       {usesDedicatedAdminRoutingSurface(surface)
         ? <a href={storefrontHref} className="brand" aria-label={`${shop.name} home`}>{shop.name}<span className="brand-dot" aria-hidden="true">✳</span></a>
